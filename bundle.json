@@ -1,0 +1,8 @@
+{
+  "project": "PmPodhozy",
+  "output": "pm-podhozy.js",
+  "sourceDir": "src",
+  "wrapIife": true,
+  "guardFlag": "__PM_PODHOZY_LOADED__",
+  "banner": "/*\n * PM Podhozy + Kontrola vsech VB souseda/pritele (100% zamek mimo cech)\n * Samostatny zasuvny modul pro Forge Hammer\n * © 2026 Created by Pavel Mareš\n */"
+}
