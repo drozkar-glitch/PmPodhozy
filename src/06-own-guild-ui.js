@@ -162,6 +162,7 @@
 		let html = '';
 		const ownOrGuild = computeOwnOrGuildData();
 		if (ownOrGuild) {
+			closeOverviewWindowIfOpen();
 			injectStyles();
 			html = ownOrGuild.boxMode === 'own' ? buildOwnGbBoxHtml(ownOrGuild) : buildGuildGbBoxHtml(ownOrGuild);
 		} else {
@@ -205,8 +206,23 @@
 			Calculator.BuildTable = wrappedBuildTable;
 		}
 
+		FH.proxy.addHandler('GreatBuildingsService', 'all', (data, postData) => {
+			const m = data?.requestMethod;
+			if (m === 'getConstruction' || m === 'contributeForgePoints') {
+				const reqArgs = extractMatchingRequestData(postData, m);
+				const reqOwnerId = parseInt(reqArgs?.[1], 10) || 0;
+				if (reqOwnerId && isFavoritePlayer(reqOwnerId)) closeOverviewWindowIfOpen();
+			}
+		});
+
 		$(document).off('click.pmFavStar').on('click.pmFavStar', '#OwnPartBox .set-favorite', function () {
+			const favPid = parseInt($(this).data('player-id') || FH.Main?.CurrentGB?.Entity?.player_id, 10) || 0;
 			setTimeout(() => {
+				if (favPid && isFavoritePlayer(favPid)) {
+					clearClosedAlertsForPlayer(favPid);
+					if (lastOverviewState && lastOverviewState.playerId === favPid) lastOverviewState = null;
+					closeOverviewWindowIfOpen();
+				}
 				if ($('#OwnPartBoxBody').length > 0) renderIntoOwnPartBox();
 				if ($('#pmSnipeOverviewBox').length > 0) renderOverviewBoxContent(false);
 			}, 45);

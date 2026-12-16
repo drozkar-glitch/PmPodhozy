@@ -1819,8 +1819,14 @@
 
 	function openOrUpdateOverviewWindow(forceForRadar) {
 		ensureInspectedLoaded();
-		const hasValidPlayer = Boolean(lastOverviewState && lastOverviewState.rel?.allowed);
-		if (!hasValidPlayer && !(forceForRadar && closedGbAlerts.length > 0)) return;
+		if (lastOverviewState && (lastOverviewState.rel?.isFavorite || isFavoritePlayer(lastOverviewState.playerId))) {
+			lastOverviewState = null;
+		}
+		const hasValidPlayer = Boolean(lastOverviewState && lastOverviewState.rel?.allowed && !lastOverviewState.rel?.isFavorite);
+		if (!hasValidPlayer && !(forceForRadar && closedGbAlerts.length > 0)) {
+			closeOverviewWindowIfOpen();
+			return;
+		}
 		injectStyles();
 		if ($('#pmSnipeOverviewBox').length === 0) {
 			FH.HTML.Box({
@@ -1832,16 +1838,14 @@
 	}
 
 	function buildOverviewResultsHtml(evalData) {
-		const isAlly = Boolean(evalData.isFavoriteAlly);
 		const multLabel = String(Math.round((1 + evalData.minPct / 100) * 1000) / 1000).replace('.', ',');
 		const h = [];
 
-		h.push(`<div class="pm-ov-stats"><span>Otev\u0159en\u00e9: <b>${evalData.openCount}</b> \u00b7 ${isAlly ? 'Ji\u0161t\u011bn\u00fd pln\u00fd n\u00e1hoz' : 'Tipy / ke kontrole'}: <b>${evalData.candidates.length}</b>${isAlly ? '' : ` \u00b7 Zm\u011bny: <b>${evalData.changedCount}</b> \u00b7 Beze zm\u011bny: <b>${evalData.unchangedIdleRows.length}</b>`}</span></div>`);
+		h.push(`<div class="pm-ov-stats"><span>Otev\u0159en\u00e9: <b>${evalData.openCount}</b> \u00b7 Tipy / ke kontrole: <b>${evalData.candidates.length}</b> \u00b7 Zm\u011bny: <b>${evalData.changedCount}</b> \u00b7 Beze zm\u011bny: <b>${evalData.unchangedIdleRows.length}</b></span></div>`);
 
 		if (evalData.candidates.length === 0) {
 			let emptyMsg;
 			if (evalData.openCount === 0) emptyMsg = '\u017d\u00e1dn\u00e9 otev\u0159en\u00e9 Velkolep\u00e9 budovy k p\u0159\u00edhozu.';
-			else if (isAlly) emptyMsg = '\u2B50 Hr\u00e1\u010d m\u00e1 aktivn\u00ed hv\u011bzdi\u010dku (chr\u00e1n\u011bn p\u0159ed podhozy) \u2014 zat\u00edm \u017e\u00e1dn\u00e1 pozice nen\u00ed poji\u0161t\u011bn\u00e1 na pln\u00fd n\u00e1hoz.';
 			else if (evalData.unchangedIdleRows.length > 0 && evalData.changedCount === 0 && evalData.otherOpenRows.length === 0) {
 				emptyMsg = '\u2705 Od posledn\u00ed kontroly \u017e\u00e1dn\u00e1 zm\u011bna \u2014 nemus\u00ed\u0161 nic otv\u00edrat.';
 			} else {
@@ -1856,8 +1860,7 @@
 				const goldTag = c.isGold ? `<span class="pm-ov-tier-tag">Zlato</span>` : '';
 
 				let badgeTxt;
-				if (c.isAllyFull) badgeTxt = `\u2B50 Pln\u00fd n\u00e1hoz \u00b7 ${c.placesLabel}`;
-				else if (isVerified) badgeTxt = `\u2705 Ov\u011b\u0159eno \u00b7 ${c.placesLabel}`;
+				if (isVerified) badgeTxt = `\u2705 Ov\u011b\u0159eno \u00b7 ${c.placesLabel}`;
 				else if (isWatchSelf) {
 					const dTxt = c.deltaFp !== 0 ? `${c.deltaFp > 0 ? '+' : ''}${FH.HTML.Format(c.deltaFp)} BV \u00b7 ` : '';
 					badgeTxt = `\uD83D\uDCCD ${dTxt}Zkontroluj ${c.placesLabel}`;
@@ -1868,13 +1871,11 @@
 					badgeTxt = `\uD83C\uDD95 Mo\u017en\u00e9 ${c.placesLabel}`;
 				}
 
-				const cardCls = 'pm-ov-card' + ((isVerified || c.isAllyFull) ? ' verified' : (isWatchSelf ? ' watch' : ((isChanged || c.isMultiPlace) ? ' hot' : '')));
-				const pillCls = 'pm-ov-pill' + ((isVerified || c.isAllyFull) ? ' verified' : (isWatchSelf ? ' watch' : ''));
-				const subHtml = c.isAllyFull
-					? `<span class="pm-ov-btn-sub" style="color:#fde68a;">pln\u00fd bonus</span>`
-					: `<span class="pm-ov-btn-sub pm-profit-pos">+${FH.HTML.Format(c.bestProfit)} BV</span>`;
+				const cardCls = 'pm-ov-card' + (isVerified ? ' verified' : (isWatchSelf ? ' watch' : ((isChanged || c.isMultiPlace) ? ' hot' : '')));
+				const pillCls = 'pm-ov-pill' + (isVerified ? ' verified' : (isWatchSelf ? ' watch' : ''));
+				const subHtml = `<span class="pm-ov-btn-sub pm-profit-pos">+${FH.HTML.Format(c.bestProfit)} BV</span>`;
 				const rightActionHtml = c.minLock > 0
-					? `<div class="pm-ov-copy-btn" data-copy="${c.minLock}" title="Kliknut\u00edm zkop\u00edruje\u0161 \u010d\u00e1stku do schr\u00e1nky (${FH.HTML.Format(c.minLock)} BV)">${(isVerified || c.isAllyFull) ? '\uD83D\uDD12' : '\u26A1'} ${FH.HTML.Format(c.minLock)}${subHtml}</div>`
+					? `<div class="pm-ov-copy-btn" data-copy="${c.minLock}" title="Kliknut\u00edm zkop\u00edruje\u0161 \u010d\u00e1stku do schr\u00e1nky (${FH.HTML.Format(c.minLock)} BV)">${isVerified ? '\uD83D\uDD12' : '\u26A1'} ${FH.HTML.Format(c.minLock)}${subHtml}</div>`
 					: `<span class="pm-ov-pill watch">Otev\u0159i VB</span>`;
 
 				h.push(`<div class="${cardCls}"><div class="pm-ov-card-head">` +
@@ -1898,7 +1899,7 @@
 					const dStr = hr.deltaFp > 0 ? ` (+${FH.HTML.Format(hr.deltaFp)} BV v budov\u011b)` : '';
 					secTxt = hr.rankDropped ? `\u26A0\uFE0F p\u0159ehozeno${dStr} \u2014 zkontroluj!` : `nepoji\u0161t\u011bno${dStr} \u2014 zkontroluj`;
 				}
-				const rightCol = (!isAlly && hr.selfFp > 0) ? `<b class="${profCls}">${profSign}${FH.HTML.Format(hr.heldProfit)} BV</b>` : `<span style="color:#7dd3fc;font-weight:700;">${plTxt}</span>`;
+				const rightCol = hr.selfFp > 0 ? `<b class="${profCls}">${profSign}${FH.HTML.Format(hr.heldProfit)} BV</b>` : `<span style="color:#7dd3fc;font-weight:700;">${plTxt}</span>`;
 				h.push(`<div class="${rowCls}"><div><b>${hr.isLocked ? '\u2705' : (hr.needsRecheck ? '\uD83D\uDD04' : '\uD83D\uDCCD')} ${FH.HTML.escapeHtml(hr.buildingName)}</b> (${hr.level}\u2192${hr.targetLevel})<br><small>${plTxt}${fpTxt} \u00b7 ${secTxt}</small></div>${rightCol}</div>`);
 			}
 		}
@@ -1913,11 +1914,10 @@
 		}
 
 		if (evalData.otherOpenRows.length > 0) {
-			const otherLbl = isAlly ? `Ostatn\u00ed otev\u0159en\u00e9 budovy hr\u00e1\u010de (${evalData.otherOpenRows.length})` : `Ostatn\u00ed otev\u0159en\u00e9 budovy pod limitem (${evalData.otherOpenRows.length})`;
-			h.push(`<button type="button" class="pm-ov-collapse" data-toggle="otheropen">${showOutOfRangeOpen ? '\u25BC' : '\u25B6'} ${otherLbl}</button>`);
+			h.push(`<button type="button" class="pm-ov-collapse" data-toggle="otheropen">${showOutOfRangeOpen ? '\u25BC' : '\u25B6'} Ostatn\u00ed otev\u0159en\u00e9 budovy pod limitem (${evalData.otherOpenRows.length})</button>`);
 			if (showOutOfRangeOpen) {
 				for (const o of evalData.otherOpenRows) {
-					const missTxt = isAlly ? `${FH.HTML.Format(o.remainingFp)} BV zb\u00fdv\u00e1` : (o.missingForP1 !== null ? `do limitu P1 chyb\u00ed +${FH.HTML.Format(o.missingForP1)} BV` : 'mimo dosah');
+					const missTxt = o.missingForP1 !== null ? `do limitu P1 chyb\u00ed +${FH.HTML.Format(o.missingForP1)} BV` : 'mimo dosah';
 					h.push(`<div class="pm-ov-row"><div><b>${FH.HTML.escapeHtml(o.buildingName)}</b> (${o.level}\u2192${o.targetLevel})<br><small>${FH.HTML.Format(o.currentProgress)} / ${FH.HTML.Format(o.maxProgress)} BV</small></div><span style="color:#fcd34d;font-weight:700;">${missTxt}</span></div>`);
 				}
 			}
@@ -1930,19 +1930,25 @@
 		if ($body.length === 0) $body = $('#pmSnipeOverviewBox');
 		if ($body.length === 0) return;
 
+		if (lastOverviewState) {
+			const relCheck = evaluateOwnerRelation(lastOverviewState.playerId);
+			if (!relCheck.allowed || relCheck.isFavorite || isFavoritePlayer(lastOverviewState.playerId)) {
+				lastOverviewState = null;
+				if (closedGbAlerts.length === 0) {
+					closeOverviewWindowIfOpen();
+					return;
+				}
+			} else {
+				lastOverviewState.rel = relCheck;
+			}
+		}
+
 		const radarHtml = buildRadarSectionHtml();
 		if (!lastOverviewState || !lastOverviewState.rel?.allowed || !lastOverviewState.evalData) {
 			$body.html(radarHtml || `<div class="pm-ov-empty">\u017d\u00e1dn\u00e9 nov\u011b zav\u0159en\u00e9 VB v Radaru \u2014 otev\u0159i seznam VB souseda nebo p\u0159\u00edtele.</div>`);
 			return;
 		}
 
-		const rel = evaluateOwnerRelation(lastOverviewState.playerId);
-		if (rel.allowed) {
-			lastOverviewState.rel = rel;
-			if (Boolean(rel.isFavorite) !== Boolean(lastOverviewState.evalData.isFavoriteAlly)) {
-				lastOverviewState.evalData = evaluateOverviewRows(lastOverviewState.playerId, lastOverviewState.rawRows);
-			}
-		}
 		const evalData = lastOverviewState.evalData;
 		const multLabel = String(Math.round((1 + evalData.minPct / 100) * 1000) / 1000).replace('.', ',');
 
@@ -1957,19 +1963,16 @@
 		const clanTxt = lastOverviewState.rel.clanName ? `\uD83D\uDEE1\uFE0F ${FH.HTML.escapeHtml(lastOverviewState.rel.clanName)}` : 'Bez cechu';
 		const sndOn = isSnipeSoundEnabled();
 		const sndBtnHtml = `<button type="button" class="pm-ov-sound-btn${sndOn ? '' : ' off'}" title="Zapnout / vypnout zvukov\u00e9 cinknut\u00ed p\u0159i n\u00e1lezu podhozu nebo zav\u0159en\u00ed VB">${sndOn ? '\uD83D\uDD14 Zvuk' : '\uD83D\uDD15 Zvuk'}</button>`;
-		const isFav = Boolean(lastOverviewState.rel.isFavorite);
 
 		const h = [];
 		if (radarHtml) h.push(radarHtml);
-		h.push(`<div class="pm-ov-banner${isFav ? ' fav-ally' : ''}"><div><span class="pm-ov-player-name">${FH.HTML.escapeHtml(lastOverviewState.rel.playerName)}</span><span class="pm-rel-badge${isFav ? ' fav' : ''}">${lastOverviewState.rel.relationLabel}</span><div class="pm-ov-clan">${clanTxt}</div></div>` +
+		h.push(`<div class="pm-ov-banner"><div><span class="pm-ov-player-name">${FH.HTML.escapeHtml(lastOverviewState.rel.playerName)}</span><span class="pm-rel-badge">${lastOverviewState.rel.relationLabel}</span><div class="pm-ov-clan">${clanTxt}</div></div>` +
 			`<div style="text-align:right;font-size:12.5px;color:#e2e8f0;"><div>M\u011b\u010f: <b>${copperStr}%</b> \u00b7 Zlato: <b>${goldStr}%</b></div>${sndBtnHtml}</div></div>`);
 
-		if (!isFav) {
-			h.push(`<div class="pm-ov-filter-bar"><span>Filtr tip\u016f: min.</span><div>` +
-				`<input type="number" id="pm-ov-min-fp" class="pm-ov-input" min="0" step="5" value="${evalData.minFp}" title="Minim\u00e1ln\u00ed \u010dist\u00fd zisk v BV"> <span>BV a</span> ` +
-				`<input type="number" id="pm-ov-min-pct" class="pm-ov-input" min="0" step="0.5" value="${evalData.minPct}" title="Minim\u00e1ln\u00ed zhodnocen\u00ed vkladu v %"> ` +
-				`<span>% <small id="pm-ov-mult-lbl" style="opacity:0.85;">(${multLabel}&times;)</small></span></div></div>`);
-		}
+		h.push(`<div class="pm-ov-filter-bar"><span>Filtr tip\u016f: min.</span><div>` +
+			`<input type="number" id="pm-ov-min-fp" class="pm-ov-input" min="0" step="5" value="${evalData.minFp}" title="Minim\u00e1ln\u00ed \u010dist\u00fd zisk v BV"> <span>BV a</span> ` +
+			`<input type="number" id="pm-ov-min-pct" class="pm-ov-input" min="0" step="0.5" value="${evalData.minPct}" title="Minim\u00e1ln\u00ed zhodnocen\u00ed vkladu v %"> ` +
+			`<span>% <small id="pm-ov-mult-lbl" style="opacity:0.85;">(${multLabel}&times;)</small></span></div></div>`);
 
 		h.push(`<div id="pm-ov-results-wrap">${buildOverviewResultsHtml(evalData)}</div>`);
 		$body.html(h.join(''));
@@ -1978,9 +1981,15 @@
 	function handleIncomingOverview(normObj, sourceType) {
 		if (!normObj || !normObj.playerId) return;
 		const rel = evaluateOwnerRelation(normObj.playerId);
+		const isFav = Boolean(rel.isFavorite || isFavoritePlayer(normObj.playerId));
 
-		if (!rel.allowed) {
-			if (rel.reason === 'self' || rel.reason === 'guild' || rel.reason === 'guild_cached') closeOverviewWindowIfOpen();
+		if (!rel.allowed || isFav) {
+			if (isFav || rel.reason === 'self' || rel.reason === 'guild' || rel.reason === 'guild_cached') {
+				if (lastOverviewState && (lastOverviewState.playerId === normObj.playerId || lastOverviewState.rel?.isFavorite || isFavoritePlayer(lastOverviewState.playerId))) {
+					lastOverviewState = null;
+				}
+				closeOverviewWindowIfOpen();
+			}
 			return;
 		}
 
@@ -1993,7 +2002,7 @@
 		const evalData = evaluateOverviewRows(normObj.playerId, normObj.rawRows);
 		lastOverviewState = { playerId: normObj.playerId, rel, rawRows: normObj.rawRows, evalData };
 
-		if (!rel.isFavorite && evalData.alertKeys.length > 0) {
+		if (evalData.alertKeys.length > 0) {
 			const hasNewAlert = (lastChimedPlayerId !== normObj.playerId) || evalData.alertKeys.some(k => !lastChimedKeys.has(k));
 			if (hasNewAlert) {
 				lastChimedPlayerId = normObj.playerId;
@@ -2009,7 +2018,7 @@
 		if (sourceType === 'overview') {
 			openOrUpdateOverviewWindow(false);
 		} else if (sourceType === 'visit') {
-			if ($('#pmSnipeOverviewBox').length > 0 || (!rel.isFavorite && evalData.candidates.length > 0)) {
+			if ($('#pmSnipeOverviewBox').length > 0 || evalData.candidates.length > 0) {
 				openOrUpdateOverviewWindow(false);
 			}
 		}
@@ -2377,7 +2386,19 @@
 			return lo;
 		}
 
-		const selfFullyDone = Boolean(myHeldSlot !== null && selfContribution >= targetFp[myHeldSlot]);
+		const myHeldAlreadyLocked = Boolean(
+			myHeldSlot !== null && checkPlaceSecurity(myHeldSlot, selfContribution, false).status === 'SECURED'
+		);
+		const fullTopUpFits = Boolean(
+			myHeldSlot !== null && (targetFp[myHeldSlot] - selfContribution) <= Math.max(0, actualRemaining - 1)
+		);
+		const selfFullyDone = Boolean(
+			myHeldSlot !== null && (
+				selfContribution >= targetFp[myHeldSlot] ||
+				(boxMode === 'ally' && selfContribution >= minAcceptFp[myHeldSlot]) ||
+				(myHeldAlreadyLocked && (!fullTopUpFits || boxMode === 'ally' || selfContribution >= minAcceptFp[myHeldSlot]))
+			)
+		);
 		const planSlots = activeSlots.filter(p => !slotHolder[p] || (p === myHeldSlot && !selfFullyDone));
 		const plannedForSlot = {};
 		let simRem = selfFullyDone ? actualRemaining : remainingWithoutSelf;
@@ -2509,7 +2530,7 @@
 		const isOwnGb = Boolean(FH.Player?.ID && ownerId === parseInt(FH.Player.ID, 10));
 		const rel = isOwnGb ? { allowed: false, reason: 'self' } : evaluateOwnerRelation(ownerId);
 		const isGuildGb = !isOwnGb && (rel.reason === 'guild' || rel.reason === 'guild_cached');
-		const isAllyGb = !isOwnGb && !isGuildGb && Boolean(rel.allowed && rel.isFavorite);
+		const isAllyGb = !isOwnGb && !isGuildGb && Boolean(rel.isFavorite || isFavoritePlayer(ownerId));
 		if (!isOwnGb && !isGuildGb && !isAllyGb) return null;
 
 		const boxMode = isOwnGb ? 'own' : (isGuildGb ? 'guild' : 'ally');
@@ -2525,7 +2546,9 @@
 			? Math.max(0, Math.round((getMyGoldMultWithFallback() - 1) * 10000) / 100)
 			: (getMyBoostPct('copper') || 100);
 		const fallbackMult = isGold ? goldCfg.activeMult : (isOwnGb ? 2.0 : copperCfg.activeMult);
-		const tolMult = isGold ? goldCfg.tolMult : 1.99;
+		const tolMult = isGold
+			? (isAllyGb ? (goldCfg.mode === '1.5' ? 1.5 : (goldCfg.mode === '1.2' ? 1.2 : 1.1)) : goldCfg.tolMult)
+			: (isAllyGb ? 1.9 : 1.99);
 		const ownerName = playerMeta.get(ownerId)?.name || FH.Players?.Dict?.[ownerId]?.PlayerName || `Hr\u00e1\u010d #${ownerId}`;
 
 		if (maxLevel > 0 && curLevel >= maxLevel) {
@@ -2604,6 +2627,8 @@
 				if (!(bFp > 0 || hasAnyRewardByPlace[p])) {
 					targetFp[p] = 0; minAcceptFp[p] = 0; continue;
 				}
+				const defaultCopperTol = isAllyGb ? 90 : 99;
+				const defaultGoldTol = isAllyGb ? 10 : 20;
 				let myPct;
 				let extra = 0;
 				let tolPct;
@@ -2611,7 +2636,7 @@
 					const tPct = tableSlots[p].pct;
 					extra = tableSlots[p].extraFp || 0;
 					myPct = Math.max(tPct, myPersonalPct);
-					tolPct = isGold ? (tPct >= 49 ? tPct : Math.min(20, tPct)) : Math.min(99, tPct);
+					tolPct = isGold ? (tPct >= 49 ? tPct : Math.min(defaultGoldTol, tPct)) : Math.min(defaultCopperTol, tPct);
 				} else {
 					myPct = Math.round((fallbackMult - 1) * 10000) / 100;
 					tolPct = Math.round((tolMult - 1) * 10000) / 100;
@@ -2802,6 +2827,7 @@
 		let html = '';
 		const ownOrGuild = computeOwnOrGuildData();
 		if (ownOrGuild) {
+			closeOverviewWindowIfOpen();
 			injectStyles();
 			html = ownOrGuild.boxMode === 'own' ? buildOwnGbBoxHtml(ownOrGuild) : buildGuildGbBoxHtml(ownOrGuild);
 		} else {
@@ -2845,8 +2871,23 @@
 			Calculator.BuildTable = wrappedBuildTable;
 		}
 
+		FH.proxy.addHandler('GreatBuildingsService', 'all', (data, postData) => {
+			const m = data?.requestMethod;
+			if (m === 'getConstruction' || m === 'contributeForgePoints') {
+				const reqArgs = extractMatchingRequestData(postData, m);
+				const reqOwnerId = parseInt(reqArgs?.[1], 10) || 0;
+				if (reqOwnerId && isFavoritePlayer(reqOwnerId)) closeOverviewWindowIfOpen();
+			}
+		});
+
 		$(document).off('click.pmFavStar').on('click.pmFavStar', '#OwnPartBox .set-favorite', function () {
+			const favPid = parseInt($(this).data('player-id') || FH.Main?.CurrentGB?.Entity?.player_id, 10) || 0;
 			setTimeout(() => {
+				if (favPid && isFavoritePlayer(favPid)) {
+					clearClosedAlertsForPlayer(favPid);
+					if (lastOverviewState && lastOverviewState.playerId === favPid) lastOverviewState = null;
+					closeOverviewWindowIfOpen();
+				}
 				if ($('#OwnPartBoxBody').length > 0) renderIntoOwnPartBox();
 				if ($('#pmSnipeOverviewBox').length > 0) renderOverviewBoxContent(false);
 			}, 45);

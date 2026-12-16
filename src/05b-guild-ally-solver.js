@@ -98,7 +98,19 @@
 			return lo;
 		}
 
-		const selfFullyDone = Boolean(myHeldSlot !== null && selfContribution >= targetFp[myHeldSlot]);
+		const myHeldAlreadyLocked = Boolean(
+			myHeldSlot !== null && checkPlaceSecurity(myHeldSlot, selfContribution, false).status === 'SECURED'
+		);
+		const fullTopUpFits = Boolean(
+			myHeldSlot !== null && (targetFp[myHeldSlot] - selfContribution) <= Math.max(0, actualRemaining - 1)
+		);
+		const selfFullyDone = Boolean(
+			myHeldSlot !== null && (
+				selfContribution >= targetFp[myHeldSlot] ||
+				(boxMode === 'ally' && selfContribution >= minAcceptFp[myHeldSlot]) ||
+				(myHeldAlreadyLocked && (!fullTopUpFits || boxMode === 'ally' || selfContribution >= minAcceptFp[myHeldSlot]))
+			)
+		);
 		const planSlots = activeSlots.filter(p => !slotHolder[p] || (p === myHeldSlot && !selfFullyDone));
 		const plannedForSlot = {};
 		let simRem = selfFullyDone ? actualRemaining : remainingWithoutSelf;
@@ -230,7 +242,7 @@
 		const isOwnGb = Boolean(FH.Player?.ID && ownerId === parseInt(FH.Player.ID, 10));
 		const rel = isOwnGb ? { allowed: false, reason: 'self' } : evaluateOwnerRelation(ownerId);
 		const isGuildGb = !isOwnGb && (rel.reason === 'guild' || rel.reason === 'guild_cached');
-		const isAllyGb = !isOwnGb && !isGuildGb && Boolean(rel.allowed && rel.isFavorite);
+		const isAllyGb = !isOwnGb && !isGuildGb && Boolean(rel.isFavorite || isFavoritePlayer(ownerId));
 		if (!isOwnGb && !isGuildGb && !isAllyGb) return null;
 
 		const boxMode = isOwnGb ? 'own' : (isGuildGb ? 'guild' : 'ally');
@@ -246,7 +258,9 @@
 			? Math.max(0, Math.round((getMyGoldMultWithFallback() - 1) * 10000) / 100)
 			: (getMyBoostPct('copper') || 100);
 		const fallbackMult = isGold ? goldCfg.activeMult : (isOwnGb ? 2.0 : copperCfg.activeMult);
-		const tolMult = isGold ? goldCfg.tolMult : 1.99;
+		const tolMult = isGold
+			? (isAllyGb ? (goldCfg.mode === '1.5' ? 1.5 : (goldCfg.mode === '1.2' ? 1.2 : 1.1)) : goldCfg.tolMult)
+			: (isAllyGb ? 1.9 : 1.99);
 		const ownerName = playerMeta.get(ownerId)?.name || FH.Players?.Dict?.[ownerId]?.PlayerName || `Hr\u00e1\u010d #${ownerId}`;
 
 		if (maxLevel > 0 && curLevel >= maxLevel) {
@@ -325,6 +339,8 @@
 				if (!(bFp > 0 || hasAnyRewardByPlace[p])) {
 					targetFp[p] = 0; minAcceptFp[p] = 0; continue;
 				}
+				const defaultCopperTol = isAllyGb ? 90 : 99;
+				const defaultGoldTol = isAllyGb ? 10 : 20;
 				let myPct;
 				let extra = 0;
 				let tolPct;
@@ -332,7 +348,7 @@
 					const tPct = tableSlots[p].pct;
 					extra = tableSlots[p].extraFp || 0;
 					myPct = Math.max(tPct, myPersonalPct);
-					tolPct = isGold ? (tPct >= 49 ? tPct : Math.min(20, tPct)) : Math.min(99, tPct);
+					tolPct = isGold ? (tPct >= 49 ? tPct : Math.min(defaultGoldTol, tPct)) : Math.min(defaultCopperTol, tPct);
 				} else {
 					myPct = Math.round((fallbackMult - 1) * 10000) / 100;
 					tolPct = Math.round((tolMult - 1) * 10000) / 100;
