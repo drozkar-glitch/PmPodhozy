@@ -9,6 +9,7 @@
 	function getWorldSocialStorageKey() { return 'PM_Podhozy_Social_' + getWorldCode(); }
 	function getInspectedStorageKey() { return 'PM_Podhozy_Inspected_' + getWorldCode(); }
 	function getContribsStorageKey() { return 'PM_Podhozy_SelfContribs_' + getWorldCode(); }
+	function getRadarStorageKey() { return 'PM_Podhozy_ClosedRadar_' + getWorldCode(); }
 
 	function ensureInspectedLoaded() {
 		const w = getWorldCode();
@@ -16,8 +17,10 @@
 		inspectedLoadedWorld = w;
 		inspectedGbs = {};
 		knownSelfContribs = {};
+		closedGbAlerts = [];
 		try { const p = JSON.parse(FH.Storage.getItem(getInspectedStorageKey()) || 'null'); if (p && typeof p === 'object') inspectedGbs = p; } catch (_) {}
 		try { const c = JSON.parse(FH.Storage.getItem(getContribsStorageKey()) || 'null'); if (c && typeof c === 'object') knownSelfContribs = c; } catch (_) {}
+		try { const r = JSON.parse(FH.Storage.getItem(getRadarStorageKey()) || 'null'); if (Array.isArray(r)) closedGbAlerts = r; } catch (_) {}
 	}
 
 	function saveInspectedGbs() {
@@ -37,25 +40,11 @@
 		try { FH.Storage.setItem(getContribsStorageKey(), JSON.stringify(knownSelfContribs)); } catch (_) {}
 	}
 
-	function syncTownHallContributions(listArr) {
-		if (!Array.isArray(listArr)) return;
-		ensureInspectedLoaded();
-		const nextMap = {};
-		const nowTs = Date.now();
-		for (const item of listArr) {
-			if (!item || typeof item !== 'object') continue;
-			if (item.player) recordPlayerObj(item.player, null, 'ranking');
-			const ownerId = parseInt(item.player?.player_id, 10);
-			const entityId = parseInt(item.entity_id ?? item.entityId, 10);
-			const level = parseInt(item.level ?? item.current_level, 10) || 0;
-			const selfFp = parseInt(item.forge_points ?? item.self_fp, 10) || 0;
-			const rankVal = (item.rank !== undefined && item.rank !== null && parseInt(item.rank, 10) > 0) ? parseInt(item.rank, 10) : null;
-			const curProg = parseInt(item.current_progress ?? item.invested_forge_points, 10) || 0;
-			if (!ownerId || !entityId || selfFp <= 0) continue;
-			nextMap[`${ownerId}_${entityId}`] = { level, selfFp, selfPlace: rankVal, seenProgress: curProg, ts: nowTs };
-		}
-		knownSelfContribs = nextMap;
-		saveKnownSelfContribs();
+	function saveClosedGbAlerts() {
+		try {
+			if (closedGbAlerts.length > MAX_RADAR_ALERTS) closedGbAlerts = closedGbAlerts.slice(0, MAX_RADAR_ALERTS);
+			FH.Storage.setItem(getRadarStorageKey(), JSON.stringify(closedGbAlerts));
+		} catch (_) {}
 	}
 
 	function loadSavedGuildCache() {
@@ -144,46 +133,6 @@
 		try { navigator.clipboard.writeText(str); } catch (_) {}
 	}
 
-	function getMyBoostPct(tier) {
-		try {
-			if (typeof Parts !== 'undefined' && typeof Parts.GetContributionBoost === 'function') {
-				const v = parseFloat(Parts.GetContributionBoost(tier)); if (!Number.isNaN(v) && v >= 0) return v;
-			}
-			if (typeof Boosts !== 'undefined' && Boosts.Sums) {
-				const v = parseFloat(tier === 'gold' ? Boosts.Sums.contribution_boost_gold : Boosts.Sums.contribution_boost);
-				if (!Number.isNaN(v) && v >= 0) return v;
-			}
-		} catch (_) {}
-		return tier === 'gold' ? 0 : (parseFloat(FH.Main?.ArkBonus) || 0);
-	}
-
-	function resolveBuildingName(cityEntityId, fallbackName) {
-		if (fallbackName && typeof fallbackName === 'string' && fallbackName.trim()) return fallbackName.trim();
-		return FH.Main?.CityEntities?.[cityEntityId]?.name || cityEntityId || 'VB';
-	}
-
-	function isGoldTierForLevel(cityEntityId, level, tierRaw) {
-		const tStr = String(tierRaw || '').toLowerCase();
-		if (tStr.includes('gold') && level >= 100) return true;
-		if (typeof GreatBuildings !== 'undefined' && typeof GreatBuildings.IsGoldTier === 'function') {
-			return Boolean(GreatBuildings.IsGoldTier(cityEntityId, level));
-		}
-		return tStr.includes('gold');
-	}
-
-	function getBaseRewardsForLevel(cityEntityId, level, totalFP, isGold) {
-		if (typeof GreatBuildings !== 'undefined' && GreatBuildings.Levels?.[cityEntityId]?.FPCosts?.[level] !== undefined) {
-			try { return GreatBuildings.GetLevelRewards(cityEntityId, level); } catch (_) {}
-		}
-		if (!totalFP || totalFP <= 0) return [];
-		const targetLv = level + 1;
-		const share = targetLv < 10 ? 25 : targetLv < 40 ? 30 : targetLv < 70 ? 40 : targetLv <= 100 ? 25
-			: targetLv <= 200 ? 15 : targetLv <= 300 ? 10 : targetLv <= 400 ? 7 : 5;
-		const weights = isGold ? [5040, 2520, 840, 210, 42, 7, 1] : [120, 60, 20, 5, 1];
-		const sum = weights.reduce((s, w) => s + w, 0);
-		return weights.map(w => { const r = Math.round(totalFP * share / 100 * (w / sum)); return (r === 1 || r === 3) ? r + 1 : r; });
-	}
-
 	function safeUpdateFHDict(p) {
 		if (!p || p.player_id === undefined || !FH.Main || typeof FH.Main.UpdatePlayerDictCore !== 'function') return;
 		try {
@@ -196,7 +145,6 @@
 		if (!p || typeof p !== 'object') return;
 		const pid = parseInt(p.player_id ?? p.id, 10);
 		if (!pid || Number.isNaN(pid) || pid <= 0) return;
-
 		if (sourceMode === 'social' || sourceMode === 'overview') safeUpdateFHDict(p);
 
 		const prev = playerMeta.get(pid) || { name: '', isSelf: false, isNeighbor: false, isFriend: false, isGuildMember: undefined, clanId: null, clanName: '' };
@@ -309,21 +257,26 @@
 		const explicitNotInGuild = (dictEntry?.IsGuildMember === false) || (metaEntry?.isGuildMember === false);
 		if (!explicitNotInGuild && guildMemberIds.has(pid)) return { allowed: false, reason: 'guild_cached' };
 
+		const isFav = isFavoritePlayer(pid);
 		const isNeighbor = (dictEntry?.IsNeighbor === true) || (metaEntry?.isNeighbor === true);
 		const isFriend = (dictEntry?.IsFriend === true) || (metaEntry?.isFriend === true);
-		if (!isNeighbor && !isFriend) return { allowed: false, reason: 'not_neighbor_or_friend' };
+		if (!isFav && !isNeighbor && !isFriend) return { allowed: false, reason: 'not_neighbor_or_friend' };
 
 		const differentClanNameConfirmed = Boolean(myClanName && knownClanName && knownClanName.toLowerCase() !== myClanName.toLowerCase());
 		const differentClanConfirmed = activeGuildId === 0 || explicitNotInGuild ||
 			(knownClanId !== null && !Number.isNaN(knownClanId) && knownClanId !== activeGuildId) ||
 			differentClanNameConfirmed || ((FH.Players?.GuildUpdated === true || guildRosterComplete) && !guildMemberIds.has(pid));
 
-		if (!differentClanConfirmed) return { allowed: false, reason: 'guild_unverified' };
+		if (!differentClanConfirmed && !isFav) return { allowed: false, reason: 'guild_unverified' };
 
 		const playerName = metaEntry?.name || dictEntry?.PlayerName || `Hr\u00e1\u010d #${pid}`;
+		const baseRel = (isNeighbor && isFriend)
+			? 'Soused \u00b7 P\u0159\u00edtel'
+			: (isNeighbor ? 'Soused' : (isFriend ? 'P\u0159\u00edtel' : 'Mimo cech'));
 		return {
-			allowed: true, playerId: pid, playerName, clanName: knownClanName, isNeighbor, isFriend,
-			relationLabel: (isNeighbor && isFriend) ? 'Soused \u00b7 P\u0159\u00edtel' : (isNeighbor ? 'Soused' : 'P\u0159\u00edtel')
+			allowed: true, playerId: pid, playerName, clanName: knownClanName,
+			isNeighbor, isFriend, isFavorite: isFav,
+			relationLabel: isFav ? `\u2605 ${baseRel}` : baseRel
 		};
 	}
 
@@ -346,6 +299,12 @@
 		FH.proxy.addHandler('GuildBattlegroundService', 'getBattleground', closeOverviewWindowIfOpen);
 		FH.proxy.addHandler('GuildExpeditionService', 'getOverview', closeOverviewWindowIfOpen);
 		FH.proxy.addHandler('GuildRaidsService', 'getState', closeOverviewWindowIfOpen);
+
+		if (FH.proxy && typeof FH.proxy.addWsHandler === 'function') {
+			FH.proxy.addWsHandler('OtherPlayerService', 'newEvent', (data) => {
+				handleWsGbLeveledEvent(data?.responseData);
+			});
+		}
 
 		FH.proxy.addHandler('StartupService', 'getData', (data) => {
 			const resp = data?.responseData;
@@ -414,7 +373,10 @@
 		FH.proxy.addHandler('GreatBuildingsService', 'getOtherPlayerOverview', (data, postData) => {
 			const reqArgs = extractMatchingRequestData(postData, 'getOtherPlayerOverview');
 			const norm = normalizeOverviewFromGbList(data?.responseData, reqArgs?.[0]);
-			if (norm) setTimeout(() => handleIncomingOverview(norm, 'overview'), 30);
+			if (norm) {
+				clearClosedAlertsForPlayer(norm.playerId);
+				setTimeout(() => handleIncomingOverview(norm, 'overview'), 30);
+			}
 		});
 
 		FH.proxy.addHandler('GreatBuildingsService', 'all', (data, postData) => {

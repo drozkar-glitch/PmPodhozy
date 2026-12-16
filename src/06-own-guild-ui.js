@@ -54,9 +54,12 @@
 
 	function formatGuildSecBadge(sec) {
 		if (!sec) return '-';
+		if (sec.status === 'BLOCKED_CLOSE') {
+			return `<span class="pm-sec-badge blocked">\u26D4 Nelze (zav\u0159e VB)</span>`;
+		}
 		if (sec.status === 'LEVELS_GB') {
-			const extra = sec.exceedsRemaining ? ` (zb\u00fdv\u00e1 ${FH.HTML.Format(sec.maxPossibleTopUp)})` : '';
-			return `<span class="pm-sec-badge level">\u26A0\uFE0F Dokon\u010d\u00ed \u00farove\u0148${extra}</span>`;
+			const extra = sec.exceedsRemaining ? ` (max ${FH.HTML.Format(sec.maxPossibleTopUp)})` : '';
+			return `<span class="pm-sec-badge blocked">\u26D4 Zav\u0159elo by VB${extra}</span>`;
 		}
 		if (sec.status === 'SECURED') return `<span class="pm-sec-badge safe">\u2705 Ji\u0161t\u011bno</span>`;
 		const miss = sec.missingFp ? ` (+${FH.HTML.Format(sec.missingFp)})` : '';
@@ -64,56 +67,91 @@
 	}
 
 	function buildGuildGbBoxHtml(d) {
+		const isAlly = d.boxMode === 'ally';
+		const boxCls = isAlly ? ' class="pm-ally-box"' : '';
+		const titleTxt = isAlly ? '\u2B50 Pln\u00fd n\u00e1hoz' : '\uD83D\uDEE1\uFE0F Cechovn\u00ed n\u00e1hoz';
+		const badgeCls = isAlly ? 'pm-rel-badge fav' : 'pm-rel-badge';
+		const badgeTxt = isAlly ? FH.HTML.escapeHtml(d.rel?.relationLabel || '\u2605 Mimo cech') : 'Cech';
+		const tierLbl = d.isGold ? '\uD83D\uDFE1' : '\uD83D\uDFE4';
 		const multStr = formatMultCz(d.targetMult);
-		const rightSwitch = d.isGold ? buildGoldSwitchHtml(d.goldCfg) : '';
+		const rightSwitch = d.isGold ? buildGoldSwitchHtml(d.goldCfg) : buildGuildCopperSwitchHtml(d.copperCfg);
+
 		if (d.lockedLevel) {
-			return `<div id="pm-guild-box"><div class="pm-guild-head"><span><span class="pm-guild-title">\uD83D\uDEE1\uFE0F Cechovn\u00ed n\u00e1hoz</span> <span class="pm-rel-badge">Cech</span></span><span style="font-size:13px;font-weight:700;">\uD83D\uDD12 \u00darove\u0148 zat\u00edm nen\u00ed odem\u010den\u00e1</span></div></div>`;
+			return `<div id="pm-guild-box"${boxCls}><div class="pm-guild-head"><span><span class="pm-guild-title">${titleTxt}</span> <span class="${badgeCls}">${badgeTxt}</span></span><span style="font-size:13px;font-weight:700;">\uD83D\uDD12 \u00darove\u0148 zat\u00edm nen\u00ed odem\u010den\u00e1</span></div></div>`;
 		}
-		const out = [`<div id="pm-guild-box"><div class="pm-guild-head"><span><span class="pm-guild-title">\uD83D\uDEE1\uFE0F Cechovn\u00ed n\u00e1hoz</span><span class="pm-rel-badge">Cech</span><span class="pm-snipe-bonus">(${multStr}&times;)</span></span>${rightSwitch}</div>`];
+
+		const out = [`<div id="pm-guild-box"${boxCls}><div class="pm-guild-head"><span><span class="pm-guild-title">${titleTxt}</span><span class="${badgeCls}">${badgeTxt}</span><span class="pm-snipe-bonus">(${tierLbl} ${multStr}&times;)</span></span>${rightSwitch}</div>`];
 		if (d.rows.length === 0) {
 			out.push(`<div class="pm-snipe-empty">V\u0161echny odm\u011bnov\u00e9 pozice jsou u\u017e obsazen\u00e9.</div></div>`);
 			return out.join('');
 		}
+
 		out.push(`<table class="foe-table pm-guild-table"><thead><tr><th>#</th><th class="text-center">N\u00e1hoz (${multStr}&times;)</th><th class="text-center">Z\u00e1klad</th><th class="text-center">Ji\u0161t\u011bn\u00ed</th></tr></thead><tbody>`);
 		for (const row of d.rows) {
 			const badgeHtml = formatGuildSecBadge(row.sec);
 			if (row.rowType === 'SELF_HELD') {
 				out.push(`<tr class="bg-blue"><td class="pm-place-cell">\uD83D\uDCCD P${row.place}</td><td class="text-center"><b>Dr\u017e\u00ed\u0161 (${FH.HTML.Format(row.selfContribution)})</b></td><td class="text-center">${FH.HTML.Format(row.baseFp)}</td><td class="text-center">${badgeHtml}</td></tr>`);
 			} else if (row.rowType === 'LOWER_FREE') {
-				out.push(`<tr class="text-grey"><td class="pm-place-cell">P${row.place}</td><td class="text-center"><small>voln\u00e1 (${FH.HTML.Format(row.fullTarget)})</small></td><td class="text-center">${FH.HTML.Format(row.baseFp)}</td><td class="text-center">${badgeHtml}</td></tr>`);
+				const freeLbl = row.blockedClose ? 'nelze (1 BV)' : `voln\u00e1 (${FH.HTML.Format(row.effTarget)})`;
+				out.push(`<tr class="text-grey"><td class="pm-place-cell">P${row.place}</td><td class="text-center"><small>${freeLbl}</small></td><td class="text-center">${FH.HTML.Format(row.baseFp)}</td><td class="text-center">${badgeHtml}</td></tr>`);
+			} else if (row.rowType === 'BLOCKED_CLOSE') {
+				out.push(`<tr class="text-grey"><td class="pm-place-cell">P${row.place}</td><td class="text-center"><small>pln\u00fd ${FH.HTML.Format(row.fullTarget)} (zb\u00fdv\u00e1 ${FH.HTML.Format(row.actualRemaining)})</small></td><td class="text-center">${FH.HTML.Format(row.baseFp)}</td><td class="text-center">${badgeHtml}</td></tr>`);
 			} else {
 				const rowCls = row.isSelfPartial ? 'bg-blue' : (row.sec.status === 'SECURED' ? 'bg-green' : '');
-				const warnTitle = row.sec.status === 'LEVELS_GB' ? 'Pozor: tento vklad rovnou dokon\u010d\u00ed \u00farove\u0148 budovy! ' : '';
-				const btnLabel = row.selfContribution > 0 ? `+${FH.HTML.Format(row.topUp)} <small style="font-size:12.5px;font-weight:600;">(=${FH.HTML.Format(row.fullTarget)})</small>` : `${FH.HTML.Format(row.topUp)}`;
-				out.push(`<tr class="${rowCls}"><td class="pm-place-cell">${row.isSelfPartial ? '\uD83D\uDCCD ' : ''}P${row.place}</td><td class="text-center"><strong class="pm-guild-copy copy-fp clickable" data-copy="${row.topUp}" title="${warnTitle}Kliknut\u00edm zkop\u00edruje\u0161 / vlo\u017e\u00ed\u0161 cechovn\u00ed n\u00e1hoz (${FH.HTML.Format(row.topUp)} BV)">${btnLabel}</strong></td><td class="text-center">${FH.HTML.Format(row.baseFp)}</td><td class="text-center">${badgeHtml}</td></tr>`);
+				const btnLabel = row.selfContribution > 0
+					? `+${FH.HTML.Format(row.topUp)} <small style="font-size:12.5px;font-weight:600;">(=${FH.HTML.Format(row.effTarget)})</small>`
+					: `${FH.HTML.Format(row.topUp)}`;
+				const redNote = row.reduced ? `<span class="pm-reduced-note">kr\u00e1ceno z ${FH.HTML.Format(row.fullTarget)} (p\u0159ehozeno)</span>` : '';
+				const tTip = row.reduced
+					? `P\u0159ehozen\u00e1 VB: kr\u00e1ceno z ${FH.HTML.Format(row.fullTarget)} na poji\u0161t\u011bn\u00fdch ${FH.HTML.Format(row.effTarget)} BV (nech\u00e1v\u00e1 m\u00edsto pro ni\u017e\u0161\u00ed pozice a min. 1 BV v budov\u011b)`
+					: `Kliknut\u00edm zkop\u00edruje\u0161 / vlo\u017e\u00ed\u0161 n\u00e1hoz (${FH.HTML.Format(row.topUp)} BV)`;
+				out.push(`<tr class="${rowCls}"><td class="pm-place-cell">${row.isSelfPartial ? '\uD83D\uDCCD ' : ''}P${row.place}</td><td class="text-center"><strong class="pm-guild-copy copy-fp clickable" data-copy="${row.topUp}" title="${tTip}">${btnLabel}</strong>${redNote}</td><td class="text-center">${FH.HTML.Format(row.baseFp)}</td><td class="text-center">${badgeHtml}</td></tr>`);
 			}
 		}
 		out.push(`</tbody></table></div>`);
 		return out.join('');
 	}
 
-	function switchActiveOwnGbToTableMode() {
-		const ent = FH.Main?.CurrentGB?.Entity;
-		if (!ent || !FH.Player?.ID || parseInt(ent.player_id, 10) !== parseInt(FH.Player.ID, 10)) return;
-		const isGold = isGoldTierForLevel(ent.cityentity_id, parseInt(ent.level, 10) || 0, FH.Main?.CurrentGB?.Tier);
-		FH.Storage.setItem(isGold ? STORAGE_OWN_GOLD_MODE_KEY : STORAGE_OWN_COPPER_MODE_KEY, 'table');
+	function switchActiveGbToTableMode() {
+		const gb = FH.Main?.CurrentGB;
+		const ent = gb?.Entity;
+		if (!ent) return;
+		const ownerId = parseInt(ent.player_id, 10);
+		if (!ownerId) return;
+		const isOwn = Boolean(FH.Player?.ID && ownerId === parseInt(FH.Player.ID, 10));
+		const isGold = isGoldTierForLevel(ent.cityentity_id, parseInt(ent.level, 10) || 0, gb.Tier || ent.tier, true, gb.Rankings);
+		if (isOwn) {
+			FH.Storage.setItem(isGold ? STORAGE_OWN_GOLD_MODE_KEY : STORAGE_OWN_COPPER_MODE_KEY, 'table');
+		} else {
+			const rel = evaluateOwnerRelation(ownerId);
+			if (rel.reason === 'guild' || rel.reason === 'guild_cached' || (rel.allowed && rel.isFavorite)) {
+				FH.Storage.setItem(isGold ? STORAGE_GOLD_MODE_KEY : STORAGE_GUILD_COPPER_MODE_KEY, 'table');
+			}
+		}
 	}
 
-	function refreshOwnBoxInPlace() {
+	function refreshActiveBoxInPlace() {
 		const $body = $('#OwnPartBoxBody');
 		if ($body.length === 0) return;
 		const ownOrGuild = computeOwnOrGuildData();
-		if (!ownOrGuild || ownOrGuild.boxMode !== 'own') return;
+		if (!ownOrGuild) return;
 		injectStyles();
-		const html = buildOwnGbBoxHtml(ownOrGuild);
-		const $existing = $body.find('#pm-own-box');
-		if ($existing.length > 0) $existing.replaceWith(html);
-		else renderIntoOwnPartBox();
+		if (ownOrGuild.boxMode === 'own') {
+			const html = buildOwnGbBoxHtml(ownOrGuild);
+			const $ex = $body.find('#pm-own-box');
+			if ($ex.length > 0) $ex.replaceWith(html);
+			else renderIntoOwnPartBox();
+		} else {
+			const html = buildGuildGbBoxHtml(ownOrGuild);
+			const $ex = $body.find('#pm-guild-box');
+			if ($ex.length > 0) $ex.replaceWith(html);
+			else renderIntoOwnPartBox();
+		}
 	}
 
-	function scheduleOwnBoxRefresh(delayMs) {
+	function scheduleActiveBoxRefresh(delayMs) {
 		if (ownTableSyncTimer) clearTimeout(ownTableSyncTimer);
-		ownTableSyncTimer = setTimeout(() => { ownTableSyncTimer = null; refreshOwnBoxInPlace(); }, delayMs || 35);
+		ownTableSyncTimer = setTimeout(() => { ownTableSyncTimer = null; refreshActiveBoxInPlace(); }, delayMs || 35);
 	}
 
 	function renderIntoOwnPartBox() {
@@ -167,6 +205,13 @@
 			Calculator.BuildTable = wrappedBuildTable;
 		}
 
+		$(document).off('click.pmFavStar').on('click.pmFavStar', '#OwnPartBox .set-favorite', function () {
+			setTimeout(() => {
+				if ($('#OwnPartBoxBody').length > 0) renderIntoOwnPartBox();
+				if ($('#pmSnipeOverviewBox').length > 0) renderOverviewBoxContent(false);
+			}, 45);
+		});
+
 		$(document).off('click.pmPodhozy').on('click.pmPodhozy', '#OwnPartBox .pm-snipe-toggle-all', function (e) {
 			e.preventDefault(); e.stopPropagation();
 			const cur = FH.Storage.getItem(STORAGE_SHOW_ALL_KEY) === 'true';
@@ -175,9 +220,7 @@
 		});
 
 		$(document).off('click.pmOwnNahozCopy').on('click.pmOwnNahozCopy', '#OwnPartBox .pm-own-nahoz-btn', function (e) {
-			e.preventDefault();
-			e.stopPropagation();
-			e.stopImmediatePropagation();
+			e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
 			const $btn = $(this);
 			const val = $btn.attr('data-copy-only');
 			if (!val) return;
@@ -194,27 +237,48 @@
 				FH.Storage.setItem(STORAGE_OWN_GOLD_MODE_KEY, mode); renderIntoOwnPartBox();
 			} else if (scope === 'own-copper' && (mode === '2.0' || mode === 'table')) {
 				FH.Storage.setItem(STORAGE_OWN_COPPER_MODE_KEY, mode); renderIntoOwnPartBox();
-			} else if (mode === '1.2' || mode === 'mine' || mode === '1.5') {
+			} else if (scope === 'guild-copper' && (mode === '2.0' || mode === 'table')) {
+				FH.Storage.setItem(STORAGE_GUILD_COPPER_MODE_KEY, mode); renderIntoOwnPartBox();
+			} else if (scope === 'guild-gold' && (mode === 'table' || mode === '1.2' || mode === 'mine' || mode === '1.5')) {
 				FH.Storage.setItem(STORAGE_GOLD_MODE_KEY, mode); renderIntoOwnPartBox();
 			}
 		});
 
-		$(document).off('input.pmOwnTbl change.pmOwnTbl keyup.pmOwnTbl').on('input.pmOwnTbl change.pmOwnTbl keyup.pmOwnTbl', '#OwnPartBox #OwnPartTable input', function () {
-			switchActiveOwnGbToTableMode();
-			refreshOwnBoxInPlace();
-			scheduleOwnBoxRefresh(50);
+		$(document).off('input.pmOwnTbl change.pmOwnTbl keyup.pmOwnTbl').on('input.pmOwnTbl change.pmOwnTbl keyup.pmOwnTbl', '#OwnPartBox #OwnPartTable input, #OwnPartBox #costFactor', function () {
+			switchActiveGbToTableMode();
+			refreshActiveBoxInPlace();
+			scheduleActiveBoxRefresh(50);
 		});
 
 		$(document).off('click.pmOwnPresets').on('click.pmOwnPresets', '#OwnPartBox button, #OwnPartBox .btn', function (e) {
 			if ($(e.target).closest('#pm-own-box, #pm-guild-box, #pm-snipe-box').length > 0) return;
 			const txt = $(this).text().trim();
-			if (/^\d+(?:[.,]\d+)?\s*%$/.test(txt)) switchActiveOwnGbToTableMode();
-			scheduleOwnBoxRefresh(25);
-			setTimeout(refreshOwnBoxInPlace, 110);
+			if (/^\d+(?:[.,]\d+)?\s*%$/.test(txt)) switchActiveGbToTableMode();
+			scheduleActiveBoxRefresh(25);
+			setTimeout(refreshActiveBoxInPlace, 110);
 		});
 
 		$(document).off('click.pmOtherTips').on('click.pmOtherTips', '#OwnPartBox .pm-other-tips-bar', function (e) {
-			e.preventDefault(); e.stopPropagation(); openOrUpdateOverviewWindow();
+			e.preventDefault(); e.stopPropagation(); openOrUpdateOverviewWindow(false);
+		});
+
+		$(document).off('click.pmRadarOpen').on('click.pmRadarOpen', '#OwnPartBox .pm-radar-bar', function (e) {
+			e.preventDefault(); e.stopPropagation(); openOrUpdateOverviewWindow(true);
+		});
+
+		$(document).off('click.pmRadarDismiss').on('click.pmRadarDismiss', '#pmSnipeOverviewBox .pm-radar-dismiss', function (e) {
+			e.preventDefault(); e.stopPropagation();
+			const key = $(this).attr('data-radar-key');
+			if (key) dismissClosedGbAlert(key);
+			renderOverviewBoxContent(false);
+			if ($('#OwnPartBoxBody').length > 0) renderIntoOwnPartBox();
+		});
+
+		$(document).off('click.pmRadarClearAll').on('click.pmRadarClearAll', '#pmSnipeOverviewBox .pm-radar-clear-all', function (e) {
+			e.preventDefault(); e.stopPropagation();
+			dismissClosedGbAlert('ALL');
+			renderOverviewBoxContent(false);
+			if ($('#OwnPartBoxBody').length > 0) renderIntoOwnPartBox();
 		});
 
 		$(document).off('click.pmOvCopy').on('click.pmOvCopy', '#pmSnipeOverviewBox .pm-ov-copy-btn', function (e) {
@@ -274,8 +338,9 @@
 
 	globalThis.PMPodhozy = {
 		render: renderIntoOwnPartBox,
-		openOverview: openOrUpdateOverviewWindow,
+		openOverview: () => openOrUpdateOverviewWindow(true),
 		closeOverview: closeOverviewWindowIfOpen,
 		evaluateOwnerRelation,
+		isFavoritePlayer,
 		playChime: () => playSnipeChime(true)
 	};

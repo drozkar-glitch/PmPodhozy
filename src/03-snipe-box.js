@@ -20,6 +20,8 @@
 		inspectedGbs[key] = {
 			cityEntityId: cityEntityId || '',
 			level: curLevel,
+			isGold: snipeData.tier === 'gold',
+			slotsCount: snipeData.slotsCount || (snipeData.tier === 'gold' ? 7 : 5),
 			invested: investedSum,
 			total: totalFP,
 			selfFp: snipeData.selfContribution,
@@ -34,6 +36,11 @@
 
 		if (snipeData.selfContribution > 0) {
 			knownSelfContribs[key] = {
+				ownerId,
+				entityId: parseInt(entityId, 10) || 0,
+				cityEntityId: cityEntityId || '',
+				buildingName: resolveBuildingName(cityEntityId, ''),
+				playerName: snipeData.rel?.playerName || '',
 				level: curLevel,
 				selfFp: snipeData.selfContribution,
 				selfPlace: snipeData.selfCurrentPlace,
@@ -47,28 +54,29 @@
 		}
 	}
 
-	function computeSnipeDataForGb(entity, rankings, tierHint, shouldSaveSnapshot) {
+	function computeSnipeDataForGb(entity, rankings, tierHint, shouldSaveSnapshot, isCurrentOpenGb) {
 		if (!entity || !Array.isArray(rankings)) return null;
 
 		const ownerId = parseInt(entity.player_id, 10);
 		const rel = evaluateOwnerRelation(ownerId);
-		if (!rel.allowed) return null;
+		if (!rel.allowed || rel.isFavorite) return null;
 
 		const curLevel = parseInt(entity.level, 10) || 0;
 		const maxLevel = parseInt(entity.max_level, 10) || 0;
-		const isGold = isGoldTierForLevel(entity.cityentity_id, curLevel, tierHint);
+		const effTierHint = tierHint || entity.tier || '';
+		const isGold = isGoldTierForLevel(entity.cityentity_id, curLevel, effTierHint, Boolean(isCurrentOpenGb), rankings);
 		const tier = isGold ? 'gold' : 'copper';
+		const slotsCount = getSlotsCountForGb(entity.cityentity_id, curLevel, isGold, Boolean(isCurrentOpenGb), rankings);
 		const myBoostPct = getMyBoostPct(tier);
 		const { minFp, minPct } = getMinProfitSettings();
 
 		if (maxLevel > 0 && curLevel >= maxLevel) {
-			return { lockedLevel: true, ownerId, entityId: entity.id, rel, tier, myBoostPct, minFp, minPct };
+			return { lockedLevel: true, ownerId, entityId: entity.id, rel, tier, slotsCount, myBoostPct, minFp, minPct };
 		}
 
 		const totalFP = parseInt(entity.state?.forge_points_for_level_up, 10) || 0;
 		if (totalFP <= 0) return null;
 
-		const slotsCount = isGold ? 7 : 5;
 		const myArcMult = 1 + (myBoostPct / 100);
 		const roundFn = (FH.Main && typeof FH.Main.round === 'function') ? FH.Main.round : Math.round;
 
@@ -107,9 +115,9 @@
 		}
 
 		const recheckRel = evaluateOwnerRelation(ownerId);
-		if (!recheckRel.allowed) return null;
+		if (!recheckRel.allowed || recheckRel.isFavorite) return null;
 
-		const fallbackRewards = getBaseRewardsForLevel(entity.cityentity_id, curLevel, totalFP, isGold);
+		const fallbackRewards = getBaseRewardsForLevel(entity.cityentity_id, curLevel, totalFP, isGold, slotsCount);
 		for (let p = 1; p <= slotsCount; p++) {
 			if (baseRewardsByPlace[p] === undefined) baseRewardsByPlace[p] = fallbackRewards[p - 1] || 0;
 		}
@@ -229,8 +237,8 @@
 		}
 
 		const resultObj = {
-			lockedLevel: false, ownerId, entityId: entity.id, rel: recheckRel, tier, myBoostPct,
-			minFp, minPct, selfContribution, selfCurrentPlace, alreadyLockedPlace,
+			lockedLevel: false, ownerId, entityId: entity.id, rel: recheckRel, tier, slotsCount, myBoostPct,
+			minFp, minPct, actualRemaining, selfContribution, selfCurrentPlace, alreadyLockedPlace,
 			competitorFps, bestWaitHint, rows
 		};
 
@@ -243,6 +251,7 @@
 						item.maxProgress = totalFP;
 						item.level = curLevel;
 						item.playerRank = selfCurrentPlace;
+						item.tierRaw = tier;
 					}
 				}
 				lastOverviewState.evalData = evaluateOverviewRows(ownerId, lastOverviewState.rawRows);
@@ -256,22 +265,24 @@
 	function computeSnipeData(shouldSaveSnapshot) {
 		const gb = FH.Main?.CurrentGB;
 		if (!gb || gb.isPreviousLevel || Parts?.IsPreviousLevel || Parts?.IsNextLevel) return null;
-		return computeSnipeDataForGb(gb.Entity, gb.Rankings, gb.Tier, shouldSaveSnapshot);
+		return computeSnipeDataForGb(gb.Entity, gb.Rankings, gb.Tier || gb.Entity?.tier, shouldSaveSnapshot, true);
 	}
 
 	function tryDirectGbSnapshotFromNetwork(ownerId, entityId, reqArgs, respData, rankings) {
 		ensureInspectedLoaded();
 		const rel = evaluateOwnerRelation(ownerId);
-		if (!rel.allowed) return;
+		if (!rel.allowed || rel.isFavorite) return;
 
 		let ent = (respData && typeof respData === 'object' && !Array.isArray(respData) && respData.entity) ? respData.entity : null;
-		let tierHint = respData?.tier || '';
+		let tierHint = respData?.tier || ent?.tier || '';
+		let isCurMatch = false;
 
 		const curGb = FH.Main?.CurrentGB;
-		if (!ent && curGb?.Entity && parseInt(curGb.Entity.id, 10) === entityId && parseInt(curGb.Entity.player_id, 10) === ownerId) {
+		if (curGb?.Entity && parseInt(curGb.Entity.id, 10) === entityId && parseInt(curGb.Entity.player_id, 10) === ownerId) {
 			if (!curGb.isPreviousLevel && !Parts?.IsPreviousLevel && !Parts?.IsNextLevel) {
-				ent = curGb.Entity;
-				tierHint = tierHint || curGb.Tier || '';
+				if (!ent) ent = curGb.Entity;
+				tierHint = tierHint || curGb.Tier || curGb.Entity?.tier || '';
+				isCurMatch = true;
 			}
 		}
 
@@ -290,7 +301,7 @@
 				totalFp = parseInt(GreatBuildings.Levels?.[cityEntityId]?.FPCosts?.[level], 10) || 0;
 			}
 			if (cityEntityId && level >= 0 && totalFp > 0) {
-				tierHint = tierHint || ovRow?.tierRaw || '';
+				tierHint = tierHint || ovRow?.tierRaw || (snap?.isGold ? 'gold' : '');
 				ent = {
 					id: entityId, player_id: ownerId, cityentity_id: cityEntityId,
 					level, max_level: ovRow?.maxLevel || 0, state: { forge_points_for_level_up: totalFp }
@@ -298,7 +309,7 @@
 			}
 		}
 
-		if (ent) computeSnipeDataForGb(ent, rankings, tierHint, true);
+		if (ent) computeSnipeDataForGb(ent, rankings, tierHint, true, isCurMatch);
 	}
 
 	function formatSignedFp(val) {
@@ -307,9 +318,21 @@
 	}
 
 	function buildSnipeBoxHtml(snipe) {
+		ensureInspectedLoaded();
 		const showAll = FH.Storage.getItem(STORAGE_SHOW_ALL_KEY) === 'true';
 		const boostFormatted = String(Math.round(snipe.myBoostPct * 10) / 10).replace('.', ',');
 		const multLim = String(Math.round((1 + (snipe.minPct || 0) / 100) * 1000) / 1000).replace('.', ',');
+		const tierIcon = snipe.tier === 'gold' ? '\uD83D\uDFE1 Zlato' : '\uD83D\uDFE4 M\u011b\u010f';
+
+		let radarBarHtml = '';
+		if (closedGbAlerts.length > 0) {
+			const topAlert = closedGbAlerts[0];
+			const moreCnt = closedGbAlerts.length > 1 ? ` (+${closedGbAlerts.length - 1})` : '';
+			const lvTxt = topAlert.nextLevel > 0 ? ` (\u00far. ${topAlert.nextLevel})` : '';
+			radarBarHtml = `<div class="pm-radar-bar" title="Kliknut\u00edm otev\u0159e\u0161 Radar zav\u0159en\u00fdch VB ke kontrole">` +
+				`<span>\uD83D\uDD14 Zav\u0159en\u00e1 VB: <b>${FH.HTML.escapeHtml(topAlert.playerName)}</b> \u2014 ${FH.HTML.escapeHtml(topAlert.buildingName)}${lvTxt}${moreCnt}</span>` +
+				`<u>Radar</u></div>`;
+		}
 
 		let otherTipsHtml = '';
 		if (lastOverviewState && lastOverviewState.playerId === snipe.ownerId && lastOverviewState.evalData) {
@@ -324,7 +347,7 @@
 		}
 
 		if (snipe.lockedLevel) {
-			return `<div id="pm-snipe-box">${otherTipsHtml}<div class="pm-snipe-head">` +
+			return `<div id="pm-snipe-box">${radarBarHtml}${otherTipsHtml}<div class="pm-snipe-head">` +
 				`<span><span class="pm-snipe-title">\uD83C\uDFAF Podhozy</span> <span class="pm-rel-badge">${snipe.rel.relationLabel}</span></span>` +
 				`<span style="font-size:13px;font-weight:700;">\uD83D\uDD12 \u00darove\u0148 zat\u00edm nen\u00ed odem\u010den\u00e1</span></div></div>`;
 		}
@@ -336,10 +359,10 @@
 		const toggleLabel = showAll ? `Nad limit (\u2265${snipe.minFp})` : `V\u0161e (${snipe.rows.length})`;
 		const out = [];
 
-		out.push(`<div id="pm-snipe-box">${otherTipsHtml}<div class="pm-snipe-head"><span>` +
+		out.push(`<div id="pm-snipe-box">${radarBarHtml}${otherTipsHtml}<div class="pm-snipe-head"><span>` +
 			`<span class="pm-snipe-title">\uD83C\uDFAF Podhozy</span>` +
 			`<span class="pm-rel-badge">${snipe.rel.relationLabel}</span>` +
-			`<span class="pm-snipe-bonus">(bonus <b>${boostFormatted}%</b> \u00b7 filtr \u2265${FH.HTML.Format(snipe.minFp)} BV / ${multLim}&times;)</span>` +
+			`<span class="pm-snipe-bonus">(${tierIcon} <b>${boostFormatted}%</b> \u00b7 \u2265${FH.HTML.Format(snipe.minFp)} BV / ${multLim}&times;)</span>` +
 			`</span><button type="button" class="btn btn-slim pm-snipe-toggle-all">${toggleLabel}</button></div>`);
 
 		if (visibleRows.length === 0) {
@@ -355,6 +378,9 @@
 				if (snipe.bestWaitHint) {
 					msg += ` \u00b7 do limitu <b>P${snipe.bestWaitHint.place}</b> chyb\u00ed <b>+${FH.HTML.Format(snipe.bestWaitHint.missingFp)} BV</b>`;
 				}
+			}
+			if (snipe.selfContribution === 0 && snipe.actualRemaining >= 2) {
+				msg += ` <strong class="pm-spy-btn copy-fp clickable" data-copy="1" title="Vlo\u017e\u00ed 1 BV jako zvone\u010dek \u2014 a\u017e soused budovu zav\u0159e, Radar t\u011b hned upozorn\u00ed na novou \u00farove\u0148">\uD83D\uDC41\uFE0F \u0160pion (1 BV)</strong>`;
 			}
 			out.push(`<div class="pm-snipe-empty">${msg}</div></div>`);
 			return out.join('');
