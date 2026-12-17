@@ -15,7 +15,6 @@
 	const DEFAULT_MIN_PROFIT_FP = 20;
 	const DEFAULT_MIN_PROFIT_PCT = 3;
 	const MAX_SAVED_INSPECTED = 2500;
-	const MAX_RADAR_ALERTS = 30;
 	const STORAGE_GOLD_MODE_KEY = 'PM_PodhozyGoldMode';
 	const STORAGE_GUILD_COPPER_MODE_KEY = 'PM_PodhozyGuildCopperMode';
 	const STORAGE_MY_GOLD_MULT_KEY = 'PM_PodhozyMyGoldMult';
@@ -32,7 +31,6 @@
 
 	let inspectedGbs = {};
 	let knownSelfContribs = {};
-	let closedGbAlerts = [];
 	let inspectedLoadedWorld = null;
 
 	let lastOverviewState = null;
@@ -56,8 +54,6 @@
 			.gbTier-gold #pm-snipe-box { border-color: rgba(250, 204, 21, 0.7); }
 			#pm-snipe-box .pm-other-tips-bar { padding: 6px 10px; background: rgba(245, 158, 11, 0.24); border-bottom: 1px solid rgba(251, 191, 36, 0.45); color: #fef08a; font-size: 13px; font-weight: 700; cursor: pointer; }
 			#pm-snipe-box .pm-other-tips-bar:hover { background: rgba(245, 158, 11, 0.36); color: #ffffff; }
-			#pm-snipe-box .pm-radar-bar { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 5px 10px; background: rgba(16, 185, 129, 0.22); border-bottom: 1px solid rgba(52, 211, 153, 0.45); color: #a7f3d0; font-size: 12.5px; font-weight: 700; cursor: pointer; }
-			#pm-snipe-box .pm-radar-bar:hover { background: rgba(16, 185, 129, 0.34); color: #ffffff; }
 			#pm-snipe-box .pm-snipe-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 10px; background: rgba(255, 184, 77, 0.14); }
 			#pm-snipe-box .pm-snipe-title { font-size: 15px; font-weight: 800; color: #ffd580; }
 			#pm-snipe-box .pm-rel-badge, #pmSnipeOverviewBoxBody .pm-rel-badge, #pm-guild-box .pm-rel-badge { display: inline-block; padding: 2px 7px; margin-left: 5px; border-radius: 4px; font-size: 12px; font-weight: 700; background: rgba(255, 255, 255, 0.14); color: #f8fafc; }
@@ -65,9 +61,6 @@
 			#pm-snipe-box .pm-snipe-bonus, #pm-guild-box .pm-snipe-bonus { margin-left: 5px; font-size: 12.5px; color: #e2e8f0; }
 			#pm-snipe-box .pm-snipe-toggle-all { font-size: 12.5px !important; padding: 3px 9px !important; font-weight: 700; }
 			#pm-snipe-box .pm-snipe-empty, #pm-guild-box .pm-snipe-empty { padding: 8px 10px; text-align: center; color: #e2e8f0; font-size: 13.5px; }
-			#pm-snipe-box .pm-spy-btn { display: inline-block; margin-left: 6px; padding: 2px 9px; border-radius: 4px; font-size: 12.5px; font-weight: 800; background: rgba(56, 189, 248, 0.2); border: 1px solid rgba(56, 189, 248, 0.72); color: #e0f2fe; cursor: pointer; user-select: none; }
-			#pm-snipe-box .pm-spy-btn:hover { background: rgba(56, 189, 248, 0.36); color: #ffffff; }
-			#pm-snipe-box .pm-spy-btn.copied { background: rgba(16, 185, 129, 0.45); border-color: #34d399; color: #ffffff; }
 			#pm-snipe-box table.pm-snipe-table, #pm-guild-box table.pm-guild-table { width: 100%; margin: 0; border-collapse: collapse; }
 			#pm-snipe-box table.pm-snipe-table thead th, #pm-guild-box table.pm-guild-table thead th { padding: 5px 8px; font-size: 12.5px; font-weight: 700; color: #cbd5e1; border-bottom: 1px solid rgba(255, 255, 255, 0.12); }
 			#pm-snipe-box table.pm-snipe-table tbody td, #pm-guild-box table.pm-guild-table tbody td { padding: 6px 8px; font-size: 15px; vertical-align: middle; font-variant-numeric: tabular-nums; border-top: 1px solid rgba(255, 255, 255, 0.06); }
@@ -80,7 +73,7 @@
 			#pm-snipe-box .pm-profit-low { color: #fbbf24; }
 			#pm-snipe-box .pm-profit-neg, #pmSnipeOverviewBoxBody .pm-profit-neg { color: #f87171; }
 
-			/* Okno Kontrola VB souseda / pritele + Radar zavrenych VB */
+			/* Okno Kontrola VB souseda / pritele */
 			#pmSnipeOverviewBoxBody { min-width: 420px; max-width: 485px; max-height: 74vh; overflow-y: auto; padding: 8px 10px; font-size: 14px; line-height: 1.35; }
 			#pmSnipeOverviewBoxBody .pm-ov-banner { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding: 7px 10px; border-radius: 6px; background: rgba(0, 0, 0, 0.42); border: 1px solid rgba(255, 196, 92, 0.45); margin-bottom: 6px; }
 			#pmSnipeOverviewBoxBody .pm-ov-banner.fav-ally { border-color: rgba(250, 204, 21, 0.72); background: rgba(40, 30, 8, 0.55); }
@@ -89,13 +82,6 @@
 			#pmSnipeOverviewBoxBody .pm-ov-sound-btn { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 4px; font-size: 12px; font-weight: 700; cursor: pointer; user-select: none; border: 1px solid rgba(255, 196, 92, 0.45); background: rgba(255, 184, 77, 0.16); color: #fef08a; margin-top: 3px; }
 			#pmSnipeOverviewBoxBody .pm-ov-sound-btn.off { border-color: rgba(148, 163, 184, 0.35); background: rgba(255, 255, 255, 0.06); color: #94a3b8; }
 			#pmSnipeOverviewBoxBody .pm-ov-sound-btn:hover { background: rgba(255, 184, 77, 0.3); color: #ffffff; }
-			#pmSnipeOverviewBoxBody .pm-radar-box { margin-bottom: 7px; padding: 6px 9px; border-radius: 6px; background: rgba(16, 185, 129, 0.13); border: 1px solid rgba(52, 211, 153, 0.5); }
-			#pmSnipeOverviewBoxBody .pm-radar-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 12.5px; font-weight: 800; color: #6ee7b7; margin-bottom: 4px; }
-			#pmSnipeOverviewBoxBody .pm-radar-clear-all { font-size: 11.5px; font-weight: 700; color: #cbd5e1; cursor: pointer; text-decoration: underline; background: none; border: none; padding: 0; }
-			#pmSnipeOverviewBoxBody .pm-radar-clear-all:hover { color: #ffffff; }
-			#pmSnipeOverviewBoxBody .pm-radar-item { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 4px 7px; margin-top: 3px; border-radius: 4px; background: rgba(0, 0, 0, 0.32); font-size: 12.5px; color: #f1f5f9; }
-			#pmSnipeOverviewBoxBody .pm-radar-dismiss { cursor: pointer; padding: 1px 6px; border-radius: 4px; border: 1px solid rgba(255, 255, 255, 0.2); background: rgba(255, 255, 255, 0.08); color: #cbd5e1; font-size: 11.5px; font-weight: 700; }
-			#pmSnipeOverviewBoxBody .pm-radar-dismiss:hover { background: rgba(239, 68, 68, 0.35); color: #ffffff; }
 			#pmSnipeOverviewBoxBody .pm-ov-filter-bar { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; padding: 5px 8px; margin-bottom: 6px; border-radius: 5px; background: rgba(255, 184, 77, 0.1); border: 1px solid rgba(255, 196, 92, 0.28); font-size: 12.5px; color: #e2e8f0; }
 			#pmSnipeOverviewBoxBody .pm-ov-input { width: 58px; padding: 2px 5px; border-radius: 4px; border: 1px solid rgba(255, 196, 92, 0.55); background: rgba(0, 0, 0, 0.55); color: #ffd580; font-size: 13px; font-weight: 700; text-align: center; font-variant-numeric: tabular-nums; }
 			#pmSnipeOverviewBoxBody .pm-ov-stats { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; font-size: 12.5px; color: #cbd5e1; margin-bottom: 7px; padding: 0 2px; }
@@ -247,7 +233,6 @@
 	function getWorldSocialStorageKey() { return 'PM_Podhozy_Social_' + getWorldCode(); }
 	function getInspectedStorageKey() { return 'PM_Podhozy_Inspected_' + getWorldCode(); }
 	function getContribsStorageKey() { return 'PM_Podhozy_SelfContribs_' + getWorldCode(); }
-	function getRadarStorageKey() { return 'PM_Podhozy_ClosedRadar_' + getWorldCode(); }
 
 	function ensureInspectedLoaded() {
 		const w = getWorldCode();
@@ -255,10 +240,8 @@
 		inspectedLoadedWorld = w;
 		inspectedGbs = {};
 		knownSelfContribs = {};
-		closedGbAlerts = [];
 		try { const p = JSON.parse(FH.Storage.getItem(getInspectedStorageKey()) || 'null'); if (p && typeof p === 'object') inspectedGbs = p; } catch (_) {}
 		try { const c = JSON.parse(FH.Storage.getItem(getContribsStorageKey()) || 'null'); if (c && typeof c === 'object') knownSelfContribs = c; } catch (_) {}
-		try { const r = JSON.parse(FH.Storage.getItem(getRadarStorageKey()) || 'null'); if (Array.isArray(r)) closedGbAlerts = r; } catch (_) {}
 	}
 
 	function saveInspectedGbs() {
@@ -276,13 +259,6 @@
 
 	function saveKnownSelfContribs() {
 		try { FH.Storage.setItem(getContribsStorageKey(), JSON.stringify(knownSelfContribs)); } catch (_) {}
-	}
-
-	function saveClosedGbAlerts() {
-		try {
-			if (closedGbAlerts.length > MAX_RADAR_ALERTS) closedGbAlerts = closedGbAlerts.slice(0, MAX_RADAR_ALERTS);
-			FH.Storage.setItem(getRadarStorageKey(), JSON.stringify(closedGbAlerts));
-		} catch (_) {}
 	}
 
 	function loadSavedGuildCache() {
@@ -538,12 +514,6 @@
 		FH.proxy.addHandler('GuildExpeditionService', 'getOverview', closeOverviewWindowIfOpen);
 		FH.proxy.addHandler('GuildRaidsService', 'getState', closeOverviewWindowIfOpen);
 
-		if (FH.proxy && typeof FH.proxy.addWsHandler === 'function') {
-			FH.proxy.addWsHandler('OtherPlayerService', 'newEvent', (data) => {
-				handleWsGbLeveledEvent(data?.responseData);
-			});
-		}
-
 		FH.proxy.addHandler('StartupService', 'getData', (data) => {
 			const resp = data?.responseData;
 			if (!resp) return;
@@ -612,7 +582,6 @@
 			const reqArgs = extractMatchingRequestData(postData, 'getOtherPlayerOverview');
 			const norm = normalizeOverviewFromGbList(data?.responseData, reqArgs?.[0]);
 			if (norm) {
-				clearClosedAlertsForPlayer(norm.playerId);
 				setTimeout(() => handleIncomingOverview(norm, 'overview'), 30);
 			}
 		});
@@ -675,110 +644,9 @@
 		return FH.Main?.CityEntities?.[cityEntityId]?.name || cityEntityId || 'VB';
 	}
 
-	function resolveCityEntityIdByName(gbName) {
-		const clean = String(gbName || '').trim();
-		if (!clean || !FH.Main?.CityEntities) return '';
-		for (const [key, obj] of Object.entries(FH.Main.CityEntities)) {
-			if (obj && obj.name === clean) return obj.id || obj.cityentity_id || obj.asset_id || key;
-		}
-		return '';
-	}
-
-	function formatRadarAge(ts) {
-		const diffSec = Math.max(0, Math.floor((Date.now() - (ts || 0)) / 1000));
-		if (diffSec < 60) return 'pr\u00e1v\u011b te\u010f';
-		const mins = Math.floor(diffSec / 60);
-		if (mins < 60) return `p\u0159ed ${mins}m`;
-		const hrs = Math.floor(mins / 60);
-		if (hrs < 24) return `p\u0159ed ${hrs}h`;
-		return `p\u0159ed ${Math.floor(hrs / 24)}d`;
-	}
-
-	function addClosedGbAlert(info, shouldChime) {
-		if (!info || !info.playerId) return false;
-		ensureInspectedLoaded();
-		const pid = parseInt(info.playerId, 10);
-		if (!pid || isFavoritePlayer(pid)) return false;
-		const rel = evaluateOwnerRelation(pid);
-		if (!rel.allowed || rel.isFavorite) return false;
-
-		const nextLv = parseInt(info.nextLevel, 10) || 0;
-		const gbIdent = info.cityEntityId || info.buildingName || 'VB';
-		const key = `${pid}_${gbIdent}_${nextLv}`;
-		if (closedGbAlerts.some(a => a && a.key === key)) return false;
-
-		closedGbAlerts.unshift({
-			key,
-			playerId: pid,
-			playerName: info.playerName || rel.playerName || `Hr\u00e1\u010d #${pid}`,
-			cityEntityId: info.cityEntityId || '',
-			buildingName: info.buildingName || resolveBuildingName(info.cityEntityId, ''),
-			nextLevel: nextLv,
-			ts: Date.now(),
-			live: Boolean(info.live)
-		});
-		saveClosedGbAlerts();
-		if (shouldChime) playSnipeChime(false);
-		return true;
-	}
-
-	function dismissClosedGbAlert(alertKey) {
-		ensureInspectedLoaded();
-		if (alertKey === 'ALL') closedGbAlerts = [];
-		else closedGbAlerts = closedGbAlerts.filter(a => a && a.key !== alertKey);
-		saveClosedGbAlerts();
-	}
-
-	function clearClosedAlertsForPlayer(playerId) {
-		ensureInspectedLoaded();
-		const pid = parseInt(playerId, 10);
-		if (!pid) return;
-		const beforeLen = closedGbAlerts.length;
-		closedGbAlerts = closedGbAlerts.filter(a => a && parseInt(a.playerId, 10) !== pid);
-		if (closedGbAlerts.length !== beforeLen) saveClosedGbAlerts();
-	}
-
-	function handleWsGbLeveledEvent(respData) {
-		if (!respData || respData.type !== 'great_building_contribution' || !respData.other_player) return;
-		recordPlayerObj(respData.other_player, null, 'ranking');
-		const ownerId = parseInt(respData.other_player.player_id, 10);
-		if (!ownerId) return;
-		const gbName = String(respData.great_building_name || '').trim();
-		const cityEntityId = resolveCityEntityIdByName(gbName);
-		const newLevel = parseInt(respData.level, 10) || 0;
-
-		ensureInspectedLoaded();
-		for (const [k, c] of Object.entries(knownSelfContribs)) {
-			if (!k.startsWith(ownerId + '_')) continue;
-			const snap = inspectedGbs[k];
-			const sameGb = (cityEntityId && (c?.cityEntityId === cityEntityId || snap?.cityEntityId === cityEntityId))
-				|| (!cityEntityId && gbName && c?.buildingName === gbName);
-			if (sameGb || (!cityEntityId && !gbName && c && newLevel > 0 && c.level < newLevel)) {
-				delete knownSelfContribs[k];
-			}
-		}
-		saveKnownSelfContribs();
-
-		const added = addClosedGbAlert({
-			playerId: ownerId,
-			playerName: respData.other_player.name || '',
-			cityEntityId,
-			buildingName: gbName || resolveBuildingName(cityEntityId, ''),
-			nextLevel: newLevel,
-			live: true
-		}, true);
-
-		if (added) {
-			if ($('#OwnPartBox').length > 0) renderIntoOwnPartBox();
-			if ($('#pmSnipeOverviewBox').length > 0) renderOverviewBoxContent(false);
-		}
-	}
-
 	function syncTownHallContributions(listArr) {
 		if (!Array.isArray(listArr)) return;
 		ensureInspectedLoaded();
-		const prevMap = Object.assign({}, knownSelfContribs);
-		const hadPrevSnapshot = Object.keys(prevMap).length > 0;
 		const nextMap = {};
 		const nowTs = Date.now();
 
@@ -800,32 +668,8 @@
 			};
 		}
 
-		let addedAnyOffline = false;
-		if (hadPrevSnapshot) {
-			for (const [key, prev] of Object.entries(prevMap)) {
-				if (!prev || typeof prev !== 'object') continue;
-				const parts = key.split('_');
-				const ownerId = prev.ownerId || parseInt(parts[0], 10);
-				if (!ownerId) continue;
-				const cur = nextMap[key];
-				if (!cur || (typeof prev.level === 'number' && cur.level > prev.level)) {
-					const snap = inspectedGbs[key];
-					const ceId = cur?.cityEntityId || prev.cityEntityId || snap?.cityEntityId || '';
-					const bName = cur?.buildingName || prev.buildingName || resolveBuildingName(ceId, '');
-					const nextLv = cur ? cur.level : ((parseInt(prev.level, 10) || 0) + 1);
-					if (addClosedGbAlert({ playerId: ownerId, playerName: prev.playerName || '', cityEntityId: ceId, buildingName: bName, nextLevel: nextLv, live: false }, false)) {
-						addedAnyOffline = true;
-					}
-				}
-			}
-		}
-
 		knownSelfContribs = nextMap;
 		saveKnownSelfContribs();
-		if (addedAnyOffline) {
-			playSnipeChime(false);
-			if ($('#pmSnipeOverviewBox').length > 0) renderOverviewBoxContent(false);
-		}
 	}
 
 	function getSavedMyGoldMult() {
@@ -1288,16 +1132,6 @@
 		const multLim = String(Math.round((1 + (snipe.minPct || 0) / 100) * 1000) / 1000).replace('.', ',');
 		const tierIcon = snipe.tier === 'gold' ? '\uD83D\uDFE1 Zlato' : '\uD83D\uDFE4 M\u011b\u010f';
 
-		let radarBarHtml = '';
-		if (closedGbAlerts.length > 0) {
-			const topAlert = closedGbAlerts[0];
-			const moreCnt = closedGbAlerts.length > 1 ? ` (+${closedGbAlerts.length - 1})` : '';
-			const lvTxt = topAlert.nextLevel > 0 ? ` (\u00far. ${topAlert.nextLevel})` : '';
-			radarBarHtml = `<div class="pm-radar-bar" title="Kliknut\u00edm otev\u0159e\u0161 Radar zav\u0159en\u00fdch VB ke kontrole">` +
-				`<span>\uD83D\uDD14 Zav\u0159en\u00e1 VB: <b>${FH.HTML.escapeHtml(topAlert.playerName)}</b> \u2014 ${FH.HTML.escapeHtml(topAlert.buildingName)}${lvTxt}${moreCnt}</span>` +
-				`<u>Radar</u></div>`;
-		}
-
 		let otherTipsHtml = '';
 		if (lastOverviewState && lastOverviewState.playerId === snipe.ownerId && lastOverviewState.evalData) {
 			const otherCands = lastOverviewState.evalData.candidates.filter(c => c.entityId !== parseInt(snipe.entityId, 10));
@@ -1311,7 +1145,7 @@
 		}
 
 		if (snipe.lockedLevel) {
-			return `<div id="pm-snipe-box">${radarBarHtml}${otherTipsHtml}<div class="pm-snipe-head">` +
+			return `<div id="pm-snipe-box">${otherTipsHtml}<div class="pm-snipe-head">` +
 				`<span><span class="pm-snipe-title">\uD83C\uDFAF Podhozy</span> <span class="pm-rel-badge">${snipe.rel.relationLabel}</span></span>` +
 				`<span style="font-size:13px;font-weight:700;">\uD83D\uDD12 \u00darove\u0148 zat\u00edm nen\u00ed odem\u010den\u00e1</span></div></div>`;
 		}
@@ -1323,7 +1157,7 @@
 		const toggleLabel = showAll ? `Nad limit (\u2265${snipe.minFp})` : `V\u0161e (${snipe.rows.length})`;
 		const out = [];
 
-		out.push(`<div id="pm-snipe-box">${radarBarHtml}${otherTipsHtml}<div class="pm-snipe-head"><span>` +
+		out.push(`<div id="pm-snipe-box">${otherTipsHtml}<div class="pm-snipe-head"><span>` +
 			`<span class="pm-snipe-title">\uD83C\uDFAF Podhozy</span>` +
 			`<span class="pm-rel-badge">${snipe.rel.relationLabel}</span>` +
 			`<span class="pm-snipe-bonus">(${tierIcon} <b>${boostFormatted}%</b> \u00b7 \u2265${FH.HTML.Format(snipe.minFp)} BV / ${multLim}&times;)</span>` +
@@ -1342,9 +1176,6 @@
 				if (snipe.bestWaitHint) {
 					msg += ` \u00b7 do limitu <b>P${snipe.bestWaitHint.place}</b> chyb\u00ed <b>+${FH.HTML.Format(snipe.bestWaitHint.missingFp)} BV</b>`;
 				}
-			}
-			if (snipe.selfContribution === 0 && snipe.actualRemaining >= 2) {
-				msg += ` <strong class="pm-spy-btn copy-fp clickable" data-copy="1" title="Vlo\u017e\u00ed 1 BV jako zvone\u010dek \u2014 a\u017e soused budovu zav\u0159e, Radar t\u011b hned upozorn\u00ed na novou \u00farove\u0148">\uD83D\uDC41\uFE0F \u0160pion (1 BV)</strong>`;
 			}
 			out.push(`<div class="pm-snipe-empty">${msg}</div></div>`);
 			return out.join('');
@@ -1805,32 +1636,20 @@
 		return { playerId, rawRows: mapped };
 	}
 
-	function buildRadarSectionHtml() {
-		ensureInspectedLoaded();
-		if (closedGbAlerts.length === 0) return '';
-		const rows = closedGbAlerts.slice(0, 12).map(a => {
-			const lvTxt = a.nextLevel > 0 ? ` \u00b7 nov\u00e1 \u00far. <b>${a.nextLevel}\u2192${a.nextLevel + 1}</b>` : '';
-			return `<div class="pm-radar-item"><span><b>${FH.HTML.escapeHtml(a.playerName)}</b> \u2014 ${FH.HTML.escapeHtml(a.buildingName)}${lvTxt} <small style="opacity:0.8;">(${formatRadarAge(a.ts)})</small></span>` +
-				`<button type="button" class="pm-radar-dismiss" data-radar-key="${FH.HTML.escapeHtml(a.key)}" title="Skr\u00fdt upozorn\u011bn\u00ed">\u2715</button></div>`;
-		}).join('');
-		return `<div class="pm-radar-box"><div class="pm-radar-head"><span>\uD83D\uDD14 Zav\u0159en\u00e9 VB ke kontrole (${closedGbAlerts.length})</span>` +
-			`<button type="button" class="pm-radar-clear-all">Vymazat v\u0161e</button></div>${rows}</div>`;
-	}
-
-	function openOrUpdateOverviewWindow(forceForRadar) {
+	function openOrUpdateOverviewWindow() {
 		ensureInspectedLoaded();
 		if (lastOverviewState && (lastOverviewState.rel?.isFavorite || isFavoritePlayer(lastOverviewState.playerId))) {
 			lastOverviewState = null;
 		}
 		const hasValidPlayer = Boolean(lastOverviewState && lastOverviewState.rel?.allowed && !lastOverviewState.rel?.isFavorite);
-		if (!hasValidPlayer && !(forceForRadar && closedGbAlerts.length > 0)) {
+		if (!hasValidPlayer) {
 			closeOverviewWindowIfOpen();
 			return;
 		}
 		injectStyles();
 		if ($('#pmSnipeOverviewBox').length === 0) {
 			FH.HTML.Box({
-				id: 'pmSnipeOverviewBox', title: '\uD83C\uDFAF Kontrola VB \u2014 podhozy & Radar',
+				id: 'pmSnipeOverviewBox', title: '\uD83C\uDFAF Kontrola VB \u2014 podhozy',
 				auto_close: true, dragdrop: true, minimize: true, resize: true
 			});
 		}
@@ -1934,18 +1753,14 @@
 			const relCheck = evaluateOwnerRelation(lastOverviewState.playerId);
 			if (!relCheck.allowed || relCheck.isFavorite || isFavoritePlayer(lastOverviewState.playerId)) {
 				lastOverviewState = null;
-				if (closedGbAlerts.length === 0) {
-					closeOverviewWindowIfOpen();
-					return;
-				}
-			} else {
-				lastOverviewState.rel = relCheck;
+				closeOverviewWindowIfOpen();
+				return;
 			}
+			lastOverviewState.rel = relCheck;
 		}
 
-		const radarHtml = buildRadarSectionHtml();
 		if (!lastOverviewState || !lastOverviewState.rel?.allowed || !lastOverviewState.evalData) {
-			$body.html(radarHtml || `<div class="pm-ov-empty">\u017d\u00e1dn\u00e9 nov\u011b zav\u0159en\u00e9 VB v Radaru \u2014 otev\u0159i seznam VB souseda nebo p\u0159\u00edtele.</div>`);
+			closeOverviewWindowIfOpen();
 			return;
 		}
 
@@ -1962,10 +1777,9 @@
 		const goldStr = String(Math.round(evalData.goldBoostPct * 10) / 10).replace('.', ',');
 		const clanTxt = lastOverviewState.rel.clanName ? `\uD83D\uDEE1\uFE0F ${FH.HTML.escapeHtml(lastOverviewState.rel.clanName)}` : 'Bez cechu';
 		const sndOn = isSnipeSoundEnabled();
-		const sndBtnHtml = `<button type="button" class="pm-ov-sound-btn${sndOn ? '' : ' off'}" title="Zapnout / vypnout zvukov\u00e9 cinknut\u00ed p\u0159i n\u00e1lezu podhozu nebo zav\u0159en\u00ed VB">${sndOn ? '\uD83D\uDD14 Zvuk' : '\uD83D\uDD15 Zvuk'}</button>`;
+		const sndBtnHtml = `<button type="button" class="pm-ov-sound-btn${sndOn ? '' : ' off'}" title="Zapnout / vypnout zvukov\u00e9 cinknut\u00ed p\u0159i n\u00e1lezu podhozu">${sndOn ? '\uD83D\uDD14 Zvuk' : '\uD83D\uDD15 Zvuk'}</button>`;
 
 		const h = [];
-		if (radarHtml) h.push(radarHtml);
 		h.push(`<div class="pm-ov-banner"><div><span class="pm-ov-player-name">${FH.HTML.escapeHtml(lastOverviewState.rel.playerName)}</span><span class="pm-rel-badge">${lastOverviewState.rel.relationLabel}</span><div class="pm-ov-clan">${clanTxt}</div></div>` +
 			`<div style="text-align:right;font-size:12.5px;color:#e2e8f0;"><div>M\u011b\u010f: <b>${copperStr}%</b> \u00b7 Zlato: <b>${goldStr}%</b></div>${sndBtnHtml}</div></div>`);
 
@@ -2884,7 +2698,6 @@
 			const favPid = parseInt($(this).data('player-id') || FH.Main?.CurrentGB?.Entity?.player_id, 10) || 0;
 			setTimeout(() => {
 				if (favPid && isFavoritePlayer(favPid)) {
-					clearClosedAlertsForPlayer(favPid);
 					if (lastOverviewState && lastOverviewState.playerId === favPid) lastOverviewState = null;
 					closeOverviewWindowIfOpen();
 				}
@@ -2943,24 +2756,6 @@
 			e.preventDefault(); e.stopPropagation(); openOrUpdateOverviewWindow(false);
 		});
 
-		$(document).off('click.pmRadarOpen').on('click.pmRadarOpen', '#OwnPartBox .pm-radar-bar', function (e) {
-			e.preventDefault(); e.stopPropagation(); openOrUpdateOverviewWindow(true);
-		});
-
-		$(document).off('click.pmRadarDismiss').on('click.pmRadarDismiss', '#pmSnipeOverviewBox .pm-radar-dismiss', function (e) {
-			e.preventDefault(); e.stopPropagation();
-			const key = $(this).attr('data-radar-key');
-			if (key) dismissClosedGbAlert(key);
-			renderOverviewBoxContent(false);
-			if ($('#OwnPartBoxBody').length > 0) renderIntoOwnPartBox();
-		});
-
-		$(document).off('click.pmRadarClearAll').on('click.pmRadarClearAll', '#pmSnipeOverviewBox .pm-radar-clear-all', function (e) {
-			e.preventDefault(); e.stopPropagation();
-			dismissClosedGbAlert('ALL');
-			renderOverviewBoxContent(false);
-			if ($('#OwnPartBoxBody').length > 0) renderIntoOwnPartBox();
-		});
 
 		$(document).off('click.pmOvCopy').on('click.pmOvCopy', '#pmSnipeOverviewBox .pm-ov-copy-btn', function (e) {
 			e.preventDefault(); e.stopPropagation();
@@ -3014,12 +2809,13 @@
 		});
 	}
 
+	try { FH.Storage.removeItem?.('PM_Podhozy_ClosedRadar_' + getWorldCode()); } catch (_) {}
 	setupNetworkTrackers();
 	hookCalculators();
 
 	globalThis.PMPodhozy = {
 		render: renderIntoOwnPartBox,
-		openOverview: () => openOrUpdateOverviewWindow(true),
+		openOverview: () => openOrUpdateOverviewWindow(),
 		closeOverview: closeOverviewWindowIfOpen,
 		evaluateOwnerRelation,
 		isFavoritePlayer,

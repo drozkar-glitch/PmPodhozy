@@ -20,110 +20,9 @@
 		return FH.Main?.CityEntities?.[cityEntityId]?.name || cityEntityId || 'VB';
 	}
 
-	function resolveCityEntityIdByName(gbName) {
-		const clean = String(gbName || '').trim();
-		if (!clean || !FH.Main?.CityEntities) return '';
-		for (const [key, obj] of Object.entries(FH.Main.CityEntities)) {
-			if (obj && obj.name === clean) return obj.id || obj.cityentity_id || obj.asset_id || key;
-		}
-		return '';
-	}
-
-	function formatRadarAge(ts) {
-		const diffSec = Math.max(0, Math.floor((Date.now() - (ts || 0)) / 1000));
-		if (diffSec < 60) return 'pr\u00e1v\u011b te\u010f';
-		const mins = Math.floor(diffSec / 60);
-		if (mins < 60) return `p\u0159ed ${mins}m`;
-		const hrs = Math.floor(mins / 60);
-		if (hrs < 24) return `p\u0159ed ${hrs}h`;
-		return `p\u0159ed ${Math.floor(hrs / 24)}d`;
-	}
-
-	function addClosedGbAlert(info, shouldChime) {
-		if (!info || !info.playerId) return false;
-		ensureInspectedLoaded();
-		const pid = parseInt(info.playerId, 10);
-		if (!pid || isFavoritePlayer(pid)) return false;
-		const rel = evaluateOwnerRelation(pid);
-		if (!rel.allowed || rel.isFavorite) return false;
-
-		const nextLv = parseInt(info.nextLevel, 10) || 0;
-		const gbIdent = info.cityEntityId || info.buildingName || 'VB';
-		const key = `${pid}_${gbIdent}_${nextLv}`;
-		if (closedGbAlerts.some(a => a && a.key === key)) return false;
-
-		closedGbAlerts.unshift({
-			key,
-			playerId: pid,
-			playerName: info.playerName || rel.playerName || `Hr\u00e1\u010d #${pid}`,
-			cityEntityId: info.cityEntityId || '',
-			buildingName: info.buildingName || resolveBuildingName(info.cityEntityId, ''),
-			nextLevel: nextLv,
-			ts: Date.now(),
-			live: Boolean(info.live)
-		});
-		saveClosedGbAlerts();
-		if (shouldChime) playSnipeChime(false);
-		return true;
-	}
-
-	function dismissClosedGbAlert(alertKey) {
-		ensureInspectedLoaded();
-		if (alertKey === 'ALL') closedGbAlerts = [];
-		else closedGbAlerts = closedGbAlerts.filter(a => a && a.key !== alertKey);
-		saveClosedGbAlerts();
-	}
-
-	function clearClosedAlertsForPlayer(playerId) {
-		ensureInspectedLoaded();
-		const pid = parseInt(playerId, 10);
-		if (!pid) return;
-		const beforeLen = closedGbAlerts.length;
-		closedGbAlerts = closedGbAlerts.filter(a => a && parseInt(a.playerId, 10) !== pid);
-		if (closedGbAlerts.length !== beforeLen) saveClosedGbAlerts();
-	}
-
-	function handleWsGbLeveledEvent(respData) {
-		if (!respData || respData.type !== 'great_building_contribution' || !respData.other_player) return;
-		recordPlayerObj(respData.other_player, null, 'ranking');
-		const ownerId = parseInt(respData.other_player.player_id, 10);
-		if (!ownerId) return;
-		const gbName = String(respData.great_building_name || '').trim();
-		const cityEntityId = resolveCityEntityIdByName(gbName);
-		const newLevel = parseInt(respData.level, 10) || 0;
-
-		ensureInspectedLoaded();
-		for (const [k, c] of Object.entries(knownSelfContribs)) {
-			if (!k.startsWith(ownerId + '_')) continue;
-			const snap = inspectedGbs[k];
-			const sameGb = (cityEntityId && (c?.cityEntityId === cityEntityId || snap?.cityEntityId === cityEntityId))
-				|| (!cityEntityId && gbName && c?.buildingName === gbName);
-			if (sameGb || (!cityEntityId && !gbName && c && newLevel > 0 && c.level < newLevel)) {
-				delete knownSelfContribs[k];
-			}
-		}
-		saveKnownSelfContribs();
-
-		const added = addClosedGbAlert({
-			playerId: ownerId,
-			playerName: respData.other_player.name || '',
-			cityEntityId,
-			buildingName: gbName || resolveBuildingName(cityEntityId, ''),
-			nextLevel: newLevel,
-			live: true
-		}, true);
-
-		if (added) {
-			if ($('#OwnPartBox').length > 0) renderIntoOwnPartBox();
-			if ($('#pmSnipeOverviewBox').length > 0) renderOverviewBoxContent(false);
-		}
-	}
-
 	function syncTownHallContributions(listArr) {
 		if (!Array.isArray(listArr)) return;
 		ensureInspectedLoaded();
-		const prevMap = Object.assign({}, knownSelfContribs);
-		const hadPrevSnapshot = Object.keys(prevMap).length > 0;
 		const nextMap = {};
 		const nowTs = Date.now();
 
@@ -145,32 +44,8 @@
 			};
 		}
 
-		let addedAnyOffline = false;
-		if (hadPrevSnapshot) {
-			for (const [key, prev] of Object.entries(prevMap)) {
-				if (!prev || typeof prev !== 'object') continue;
-				const parts = key.split('_');
-				const ownerId = prev.ownerId || parseInt(parts[0], 10);
-				if (!ownerId) continue;
-				const cur = nextMap[key];
-				if (!cur || (typeof prev.level === 'number' && cur.level > prev.level)) {
-					const snap = inspectedGbs[key];
-					const ceId = cur?.cityEntityId || prev.cityEntityId || snap?.cityEntityId || '';
-					const bName = cur?.buildingName || prev.buildingName || resolveBuildingName(ceId, '');
-					const nextLv = cur ? cur.level : ((parseInt(prev.level, 10) || 0) + 1);
-					if (addClosedGbAlert({ playerId: ownerId, playerName: prev.playerName || '', cityEntityId: ceId, buildingName: bName, nextLevel: nextLv, live: false }, false)) {
-						addedAnyOffline = true;
-					}
-				}
-			}
-		}
-
 		knownSelfContribs = nextMap;
 		saveKnownSelfContribs();
-		if (addedAnyOffline) {
-			playSnipeChime(false);
-			if ($('#pmSnipeOverviewBox').length > 0) renderOverviewBoxContent(false);
-		}
 	}
 
 	function getSavedMyGoldMult() {

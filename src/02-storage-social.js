@@ -9,7 +9,6 @@
 	function getWorldSocialStorageKey() { return 'PM_Podhozy_Social_' + getWorldCode(); }
 	function getInspectedStorageKey() { return 'PM_Podhozy_Inspected_' + getWorldCode(); }
 	function getContribsStorageKey() { return 'PM_Podhozy_SelfContribs_' + getWorldCode(); }
-	function getRadarStorageKey() { return 'PM_Podhozy_ClosedRadar_' + getWorldCode(); }
 
 	function ensureInspectedLoaded() {
 		const w = getWorldCode();
@@ -17,10 +16,8 @@
 		inspectedLoadedWorld = w;
 		inspectedGbs = {};
 		knownSelfContribs = {};
-		closedGbAlerts = [];
 		try { const p = JSON.parse(FH.Storage.getItem(getInspectedStorageKey()) || 'null'); if (p && typeof p === 'object') inspectedGbs = p; } catch (_) {}
 		try { const c = JSON.parse(FH.Storage.getItem(getContribsStorageKey()) || 'null'); if (c && typeof c === 'object') knownSelfContribs = c; } catch (_) {}
-		try { const r = JSON.parse(FH.Storage.getItem(getRadarStorageKey()) || 'null'); if (Array.isArray(r)) closedGbAlerts = r; } catch (_) {}
 	}
 
 	function saveInspectedGbs() {
@@ -38,13 +35,6 @@
 
 	function saveKnownSelfContribs() {
 		try { FH.Storage.setItem(getContribsStorageKey(), JSON.stringify(knownSelfContribs)); } catch (_) {}
-	}
-
-	function saveClosedGbAlerts() {
-		try {
-			if (closedGbAlerts.length > MAX_RADAR_ALERTS) closedGbAlerts = closedGbAlerts.slice(0, MAX_RADAR_ALERTS);
-			FH.Storage.setItem(getRadarStorageKey(), JSON.stringify(closedGbAlerts));
-		} catch (_) {}
 	}
 
 	function loadSavedGuildCache() {
@@ -300,12 +290,6 @@
 		FH.proxy.addHandler('GuildExpeditionService', 'getOverview', closeOverviewWindowIfOpen);
 		FH.proxy.addHandler('GuildRaidsService', 'getState', closeOverviewWindowIfOpen);
 
-		if (FH.proxy && typeof FH.proxy.addWsHandler === 'function') {
-			FH.proxy.addWsHandler('OtherPlayerService', 'newEvent', (data) => {
-				handleWsGbLeveledEvent(data?.responseData);
-			});
-		}
-
 		FH.proxy.addHandler('StartupService', 'getData', (data) => {
 			const resp = data?.responseData;
 			if (!resp) return;
@@ -374,7 +358,6 @@
 			const reqArgs = extractMatchingRequestData(postData, 'getOtherPlayerOverview');
 			const norm = normalizeOverviewFromGbList(data?.responseData, reqArgs?.[0]);
 			if (norm) {
-				clearClosedAlertsForPlayer(norm.playerId);
 				setTimeout(() => handleIncomingOverview(norm, 'overview'), 30);
 			}
 		});

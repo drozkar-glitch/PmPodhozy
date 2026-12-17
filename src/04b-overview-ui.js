@@ -63,32 +63,20 @@
 		return { playerId, rawRows: mapped };
 	}
 
-	function buildRadarSectionHtml() {
-		ensureInspectedLoaded();
-		if (closedGbAlerts.length === 0) return '';
-		const rows = closedGbAlerts.slice(0, 12).map(a => {
-			const lvTxt = a.nextLevel > 0 ? ` \u00b7 nov\u00e1 \u00far. <b>${a.nextLevel}\u2192${a.nextLevel + 1}</b>` : '';
-			return `<div class="pm-radar-item"><span><b>${FH.HTML.escapeHtml(a.playerName)}</b> \u2014 ${FH.HTML.escapeHtml(a.buildingName)}${lvTxt} <small style="opacity:0.8;">(${formatRadarAge(a.ts)})</small></span>` +
-				`<button type="button" class="pm-radar-dismiss" data-radar-key="${FH.HTML.escapeHtml(a.key)}" title="Skr\u00fdt upozorn\u011bn\u00ed">\u2715</button></div>`;
-		}).join('');
-		return `<div class="pm-radar-box"><div class="pm-radar-head"><span>\uD83D\uDD14 Zav\u0159en\u00e9 VB ke kontrole (${closedGbAlerts.length})</span>` +
-			`<button type="button" class="pm-radar-clear-all">Vymazat v\u0161e</button></div>${rows}</div>`;
-	}
-
-	function openOrUpdateOverviewWindow(forceForRadar) {
+	function openOrUpdateOverviewWindow() {
 		ensureInspectedLoaded();
 		if (lastOverviewState && (lastOverviewState.rel?.isFavorite || isFavoritePlayer(lastOverviewState.playerId))) {
 			lastOverviewState = null;
 		}
 		const hasValidPlayer = Boolean(lastOverviewState && lastOverviewState.rel?.allowed && !lastOverviewState.rel?.isFavorite);
-		if (!hasValidPlayer && !(forceForRadar && closedGbAlerts.length > 0)) {
+		if (!hasValidPlayer) {
 			closeOverviewWindowIfOpen();
 			return;
 		}
 		injectStyles();
 		if ($('#pmSnipeOverviewBox').length === 0) {
 			FH.HTML.Box({
-				id: 'pmSnipeOverviewBox', title: '\uD83C\uDFAF Kontrola VB \u2014 podhozy & Radar',
+				id: 'pmSnipeOverviewBox', title: '\uD83C\uDFAF Kontrola VB \u2014 podhozy',
 				auto_close: true, dragdrop: true, minimize: true, resize: true
 			});
 		}
@@ -192,18 +180,14 @@
 			const relCheck = evaluateOwnerRelation(lastOverviewState.playerId);
 			if (!relCheck.allowed || relCheck.isFavorite || isFavoritePlayer(lastOverviewState.playerId)) {
 				lastOverviewState = null;
-				if (closedGbAlerts.length === 0) {
-					closeOverviewWindowIfOpen();
-					return;
-				}
-			} else {
-				lastOverviewState.rel = relCheck;
+				closeOverviewWindowIfOpen();
+				return;
 			}
+			lastOverviewState.rel = relCheck;
 		}
 
-		const radarHtml = buildRadarSectionHtml();
 		if (!lastOverviewState || !lastOverviewState.rel?.allowed || !lastOverviewState.evalData) {
-			$body.html(radarHtml || `<div class="pm-ov-empty">\u017d\u00e1dn\u00e9 nov\u011b zav\u0159en\u00e9 VB v Radaru \u2014 otev\u0159i seznam VB souseda nebo p\u0159\u00edtele.</div>`);
+			closeOverviewWindowIfOpen();
 			return;
 		}
 
@@ -220,10 +204,9 @@
 		const goldStr = String(Math.round(evalData.goldBoostPct * 10) / 10).replace('.', ',');
 		const clanTxt = lastOverviewState.rel.clanName ? `\uD83D\uDEE1\uFE0F ${FH.HTML.escapeHtml(lastOverviewState.rel.clanName)}` : 'Bez cechu';
 		const sndOn = isSnipeSoundEnabled();
-		const sndBtnHtml = `<button type="button" class="pm-ov-sound-btn${sndOn ? '' : ' off'}" title="Zapnout / vypnout zvukov\u00e9 cinknut\u00ed p\u0159i n\u00e1lezu podhozu nebo zav\u0159en\u00ed VB">${sndOn ? '\uD83D\uDD14 Zvuk' : '\uD83D\uDD15 Zvuk'}</button>`;
+		const sndBtnHtml = `<button type="button" class="pm-ov-sound-btn${sndOn ? '' : ' off'}" title="Zapnout / vypnout zvukov\u00e9 cinknut\u00ed p\u0159i n\u00e1lezu podhozu">${sndOn ? '\uD83D\uDD14 Zvuk' : '\uD83D\uDD15 Zvuk'}</button>`;
 
 		const h = [];
-		if (radarHtml) h.push(radarHtml);
 		h.push(`<div class="pm-ov-banner"><div><span class="pm-ov-player-name">${FH.HTML.escapeHtml(lastOverviewState.rel.playerName)}</span><span class="pm-rel-badge">${lastOverviewState.rel.relationLabel}</span><div class="pm-ov-clan">${clanTxt}</div></div>` +
 			`<div style="text-align:right;font-size:12.5px;color:#e2e8f0;"><div>M\u011b\u010f: <b>${copperStr}%</b> \u00b7 Zlato: <b>${goldStr}%</b></div>${sndBtnHtml}</div></div>`);
 

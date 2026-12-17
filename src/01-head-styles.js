@@ -8,7 +8,6 @@
 	const DEFAULT_MIN_PROFIT_FP = 20;
 	const DEFAULT_MIN_PROFIT_PCT = 3;
 	const MAX_SAVED_INSPECTED = 2500;
-	const MAX_RADAR_ALERTS = 30;
 	const STORAGE_GOLD_MODE_KEY = 'PM_PodhozyGoldMode';
 	const STORAGE_GUILD_COPPER_MODE_KEY = 'PM_PodhozyGuildCopperMode';
 	const STORAGE_MY_GOLD_MULT_KEY = 'PM_PodhozyMyGoldMult';
@@ -25,7 +24,6 @@
 
 	let inspectedGbs = {};
 	let knownSelfContribs = {};
-	let closedGbAlerts = [];
 	let inspectedLoadedWorld = null;
 
 	let lastOverviewState = null;
@@ -49,8 +47,6 @@
 			.gbTier-gold #pm-snipe-box { border-color: rgba(250, 204, 21, 0.7); }
 			#pm-snipe-box .pm-other-tips-bar { padding: 6px 10px; background: rgba(245, 158, 11, 0.24); border-bottom: 1px solid rgba(251, 191, 36, 0.45); color: #fef08a; font-size: 13px; font-weight: 700; cursor: pointer; }
 			#pm-snipe-box .pm-other-tips-bar:hover { background: rgba(245, 158, 11, 0.36); color: #ffffff; }
-			#pm-snipe-box .pm-radar-bar { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 5px 10px; background: rgba(16, 185, 129, 0.22); border-bottom: 1px solid rgba(52, 211, 153, 0.45); color: #a7f3d0; font-size: 12.5px; font-weight: 700; cursor: pointer; }
-			#pm-snipe-box .pm-radar-bar:hover { background: rgba(16, 185, 129, 0.34); color: #ffffff; }
 			#pm-snipe-box .pm-snipe-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 10px; background: rgba(255, 184, 77, 0.14); }
 			#pm-snipe-box .pm-snipe-title { font-size: 15px; font-weight: 800; color: #ffd580; }
 			#pm-snipe-box .pm-rel-badge, #pmSnipeOverviewBoxBody .pm-rel-badge, #pm-guild-box .pm-rel-badge { display: inline-block; padding: 2px 7px; margin-left: 5px; border-radius: 4px; font-size: 12px; font-weight: 700; background: rgba(255, 255, 255, 0.14); color: #f8fafc; }
@@ -58,9 +54,6 @@
 			#pm-snipe-box .pm-snipe-bonus, #pm-guild-box .pm-snipe-bonus { margin-left: 5px; font-size: 12.5px; color: #e2e8f0; }
 			#pm-snipe-box .pm-snipe-toggle-all { font-size: 12.5px !important; padding: 3px 9px !important; font-weight: 700; }
 			#pm-snipe-box .pm-snipe-empty, #pm-guild-box .pm-snipe-empty { padding: 8px 10px; text-align: center; color: #e2e8f0; font-size: 13.5px; }
-			#pm-snipe-box .pm-spy-btn { display: inline-block; margin-left: 6px; padding: 2px 9px; border-radius: 4px; font-size: 12.5px; font-weight: 800; background: rgba(56, 189, 248, 0.2); border: 1px solid rgba(56, 189, 248, 0.72); color: #e0f2fe; cursor: pointer; user-select: none; }
-			#pm-snipe-box .pm-spy-btn:hover { background: rgba(56, 189, 248, 0.36); color: #ffffff; }
-			#pm-snipe-box .pm-spy-btn.copied { background: rgba(16, 185, 129, 0.45); border-color: #34d399; color: #ffffff; }
 			#pm-snipe-box table.pm-snipe-table, #pm-guild-box table.pm-guild-table { width: 100%; margin: 0; border-collapse: collapse; }
 			#pm-snipe-box table.pm-snipe-table thead th, #pm-guild-box table.pm-guild-table thead th { padding: 5px 8px; font-size: 12.5px; font-weight: 700; color: #cbd5e1; border-bottom: 1px solid rgba(255, 255, 255, 0.12); }
 			#pm-snipe-box table.pm-snipe-table tbody td, #pm-guild-box table.pm-guild-table tbody td { padding: 6px 8px; font-size: 15px; vertical-align: middle; font-variant-numeric: tabular-nums; border-top: 1px solid rgba(255, 255, 255, 0.06); }
@@ -73,7 +66,7 @@
 			#pm-snipe-box .pm-profit-low { color: #fbbf24; }
 			#pm-snipe-box .pm-profit-neg, #pmSnipeOverviewBoxBody .pm-profit-neg { color: #f87171; }
 
-			/* Okno Kontrola VB souseda / pritele + Radar zavrenych VB */
+			/* Okno Kontrola VB souseda / pritele */
 			#pmSnipeOverviewBoxBody { min-width: 420px; max-width: 485px; max-height: 74vh; overflow-y: auto; padding: 8px 10px; font-size: 14px; line-height: 1.35; }
 			#pmSnipeOverviewBoxBody .pm-ov-banner { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding: 7px 10px; border-radius: 6px; background: rgba(0, 0, 0, 0.42); border: 1px solid rgba(255, 196, 92, 0.45); margin-bottom: 6px; }
 			#pmSnipeOverviewBoxBody .pm-ov-banner.fav-ally { border-color: rgba(250, 204, 21, 0.72); background: rgba(40, 30, 8, 0.55); }
@@ -82,13 +75,6 @@
 			#pmSnipeOverviewBoxBody .pm-ov-sound-btn { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 4px; font-size: 12px; font-weight: 700; cursor: pointer; user-select: none; border: 1px solid rgba(255, 196, 92, 0.45); background: rgba(255, 184, 77, 0.16); color: #fef08a; margin-top: 3px; }
 			#pmSnipeOverviewBoxBody .pm-ov-sound-btn.off { border-color: rgba(148, 163, 184, 0.35); background: rgba(255, 255, 255, 0.06); color: #94a3b8; }
 			#pmSnipeOverviewBoxBody .pm-ov-sound-btn:hover { background: rgba(255, 184, 77, 0.3); color: #ffffff; }
-			#pmSnipeOverviewBoxBody .pm-radar-box { margin-bottom: 7px; padding: 6px 9px; border-radius: 6px; background: rgba(16, 185, 129, 0.13); border: 1px solid rgba(52, 211, 153, 0.5); }
-			#pmSnipeOverviewBoxBody .pm-radar-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 12.5px; font-weight: 800; color: #6ee7b7; margin-bottom: 4px; }
-			#pmSnipeOverviewBoxBody .pm-radar-clear-all { font-size: 11.5px; font-weight: 700; color: #cbd5e1; cursor: pointer; text-decoration: underline; background: none; border: none; padding: 0; }
-			#pmSnipeOverviewBoxBody .pm-radar-clear-all:hover { color: #ffffff; }
-			#pmSnipeOverviewBoxBody .pm-radar-item { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 4px 7px; margin-top: 3px; border-radius: 4px; background: rgba(0, 0, 0, 0.32); font-size: 12.5px; color: #f1f5f9; }
-			#pmSnipeOverviewBoxBody .pm-radar-dismiss { cursor: pointer; padding: 1px 6px; border-radius: 4px; border: 1px solid rgba(255, 255, 255, 0.2); background: rgba(255, 255, 255, 0.08); color: #cbd5e1; font-size: 11.5px; font-weight: 700; }
-			#pmSnipeOverviewBoxBody .pm-radar-dismiss:hover { background: rgba(239, 68, 68, 0.35); color: #ffffff; }
 			#pmSnipeOverviewBoxBody .pm-ov-filter-bar { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; padding: 5px 8px; margin-bottom: 6px; border-radius: 5px; background: rgba(255, 184, 77, 0.1); border: 1px solid rgba(255, 196, 92, 0.28); font-size: 12.5px; color: #e2e8f0; }
 			#pmSnipeOverviewBoxBody .pm-ov-input { width: 58px; padding: 2px 5px; border-radius: 4px; border: 1px solid rgba(255, 196, 92, 0.55); background: rgba(0, 0, 0, 0.55); color: #ffd580; font-size: 13px; font-weight: 700; text-align: center; font-variant-numeric: tabular-nums; }
 			#pmSnipeOverviewBoxBody .pm-ov-stats { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; font-size: 12.5px; color: #cbd5e1; margin-bottom: 7px; padding: 0 2px; }

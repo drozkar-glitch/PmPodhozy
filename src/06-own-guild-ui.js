@@ -219,7 +219,6 @@
 			const favPid = parseInt($(this).data('player-id') || FH.Main?.CurrentGB?.Entity?.player_id, 10) || 0;
 			setTimeout(() => {
 				if (favPid && isFavoritePlayer(favPid)) {
-					clearClosedAlertsForPlayer(favPid);
 					if (lastOverviewState && lastOverviewState.playerId === favPid) lastOverviewState = null;
 					closeOverviewWindowIfOpen();
 				}
@@ -278,24 +277,6 @@
 			e.preventDefault(); e.stopPropagation(); openOrUpdateOverviewWindow(false);
 		});
 
-		$(document).off('click.pmRadarOpen').on('click.pmRadarOpen', '#OwnPartBox .pm-radar-bar', function (e) {
-			e.preventDefault(); e.stopPropagation(); openOrUpdateOverviewWindow(true);
-		});
-
-		$(document).off('click.pmRadarDismiss').on('click.pmRadarDismiss', '#pmSnipeOverviewBox .pm-radar-dismiss', function (e) {
-			e.preventDefault(); e.stopPropagation();
-			const key = $(this).attr('data-radar-key');
-			if (key) dismissClosedGbAlert(key);
-			renderOverviewBoxContent(false);
-			if ($('#OwnPartBoxBody').length > 0) renderIntoOwnPartBox();
-		});
-
-		$(document).off('click.pmRadarClearAll').on('click.pmRadarClearAll', '#pmSnipeOverviewBox .pm-radar-clear-all', function (e) {
-			e.preventDefault(); e.stopPropagation();
-			dismissClosedGbAlert('ALL');
-			renderOverviewBoxContent(false);
-			if ($('#OwnPartBoxBody').length > 0) renderIntoOwnPartBox();
-		});
 
 		$(document).off('click.pmOvCopy').on('click.pmOvCopy', '#pmSnipeOverviewBox .pm-ov-copy-btn', function (e) {
 			e.preventDefault(); e.stopPropagation();
@@ -349,12 +330,13 @@
 		});
 	}
 
+	try { FH.Storage.removeItem?.('PM_Podhozy_ClosedRadar_' + getWorldCode()); } catch (_) {}
 	setupNetworkTrackers();
 	hookCalculators();
 
 	globalThis.PMPodhozy = {
 		render: renderIntoOwnPartBox,
-		openOverview: () => openOrUpdateOverviewWindow(true),
+		openOverview: () => openOrUpdateOverviewWindow(),
 		closeOverview: closeOverviewWindowIfOpen,
 		evaluateOwnerRelation,
 		isFavoritePlayer,
