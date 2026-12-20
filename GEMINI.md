@@ -1,0 +1,89 @@
+# PmPodhozy — Občanka a deník projektu (`GEMINI.md`)
+
+Zásuvný modul pro **Forge Hammer** (Forge of Empires) pro výpočet 100% jistých podhozů mimo cech, rychlou kontrolu všech VB souseda/přítele, pojištění vlastních Velkolepých budov a bezpečné cechovní i spojenecké (★) plné náhozy včetně zlatých úrovní VB (7 pozic).
+
+- **Autor a copyright:** `© 2026 Created by Pavel Mareš`
+- **Režim ve Staviteli Aplikací:** `js_bundle` (`📜 JS Skript / Doplněk`)
+- **Zdroj pravdy:** konfigurace `bundle.json` + dílčí moduly `src/*.js`
+- **Spojený výstupní soubor:** `pm-podhozy.js` (automaticky obalený IIFE s pojistkou `globalThis.__PM_PODHOZY_LOADED__`)
+
+---
+
+## 1. Hlavní funkce doplňku
+
+1. **🎯 Podhozy mimo cech (`#pm-snipe-box` v okně VB):**
+   - Aktivuje se výhradně u sousedů a přátel **mimo vlastní cech**, kteří **nemají** zapnutou hvězdičku oblíbeného hráče (`★`).
+   - Počítá přesný minimální vklad / doplatek na 100% zámek pozic P1–P5 (měděná úroveň) nebo P1–P7 (zlatá úroveň nad 100), hrubý návrat podle vlastního bonusu (Arc / zlatý bonus) a čistý zisk.
+   - Filtruje pozice podle nastaveného limitu (`min. čistý zisk v BV` a `min. zhodnocení v %`), upozorňuje na vklad zavírající úroveň (`⚠️`) a ukazuje, kolik BV chybí majiteli do dosažení limitu.
+2. **🎯 Okno Kontrola VB — podhozy (`#pmSnipeOverviewBox`):**
+   - Automaticky vyhodnocuje seznam všech VB souseda/přítele při otevření přehledu VB (`GreatBuildingsService.getOtherPlayerOverview`) nebo při návštěvě města (`OtherPlayerService.visitPlayer`).
+   - Porovnává aktuální pokrok budov s uloženými snímky (`inspectedGbs`) a příspěvky z radnice (`knownSelfContribs`), hlídá vlastní nepojištěné či přehozené pozice a při novém úlovku přehraje zvukové cinknutí (Web Audio API).
+   - U členů vlastního cechu, vlastních VB a oblíbených hráčů (`★`) se okno podhozů automaticky zavírá.
+3. **🛡️ Pojištění vlastní VB (`#pm-own-box`):**
+   - Živě počítá přesnou částku, kterou musí majitel vložit pro pojištění volných pozic (`Pojistit P1+P2`, `Další P3`, `Doplatit`), a nabízí tlačítka pro rychlé zkopírování výše náhozů bez vepsání do vkladového pole.
+   - Podporuje přepínače násobků pro **Měď** (`2,0` / `Tab`) i **Zlato** (`Tab` / `1,2` / vlastní zlatý bonus / `1,5`) se čtením `%` přímo z tabulky `#OwnPartTable` nebo `#costFactor`.
+4. **🛡️ Cechovní nához & ⭐ Plný nához (`#pm-guild-box`):**
+   - Pro členy vlastního cechu a hráče označené hvězdičkou (`★`) zobrazuje bezpečné plné náhozy a kontroluje jejich 100% jištění.
+   - U přehozených nebo těsných VB automaticky krátí nához tak, aby nedošlo k nechtěnému zavření úrovně budovy a zůstalo místo pro nižší pozice.
+
+---
+
+## 2. Architektura a struktura souborů
+
+| Soubor | Popis a odpovědnost |
+| :--- | :--- |
+| `bundle.json` | Konfigurace spojování (`project: "PmPodhozy"`, `output: "pm-podhozy.js"`, `sourceDir: "src"`, `wrapIife: true`, `guardFlag: "__PM_PODHOZY_LOADED__"`, `banner`). |
+| `src/01-head-styles.js` | Sdílené konstanty, stavové proměnné, CSS styly (`#pm-podhozy-css`), nastavení limitů zisku a Web Audio cinknutí (`playSnipeChime`). |
+| `src/02-storage-social.js` | Práce s `FH.Storage` podle herního světa (`getWorldCode`), cache členů cechu, sousedů a přátel, ověření vztahu k majiteli VB (`evaluateOwnerRelation`) a síťové handlery `FH.proxy`. |
+| `src/02b-radar-tier.js` | Detekce oblíbených hráčů (`isFavoritePlayer`), synchronizace radnice (`syncTownHallContributions`), zjištění měděné/zlaté úrovně (`isGoldTierForLevel`), počtu slotů (5/7) a základních odměn VB. |
+| `src/03-snipe-box.js` | Výpočet 100% zámků pro podhozy (`computeSnipeDataForGb`), ukládání snímků zkontrolovaných VB (`saveSnapshotFromSnipeResult`) a vykreslení HTML boxu `#pm-snipe-box`. |
+| `src/04-overview-box.js` | Binární vyhledávání nejlepšího možného zámku (`solveBestCaseLockTotal`) a vyhodnocení seznamu budov hráče pro přehledové okno (`evaluateOverviewRows`). |
+| `src/04b-overview-ui.js` | Normalizace dat ze seznamu VB i návštěvy města, vykreslení a aktualizace plovoucího okna `#pmSnipeOverviewBox`. |
+| `src/05-own-guild-calc.js` | Konfigurace a přepínače násobků (Měď/Zlato), živé čtení `%` ze sloupců `#OwnPartTable` a výpočet pojištění vlastní VB (`computeOwnGbInsuranceState`). |
+| `src/05b-guild-ally-solver.js` | Výpočet cechovních a hvězdičkových plných náhozů včetně krácení u přehozených VB (`computeGuildOrAllyState`, `computeOwnOrGuildData`). |
+| `src/06-own-guild-ui.js` | HTML šablony pro `#pm-own-box` a `#pm-guild-box`, napojení na `Parts.CalcBody` a `Calculator.BuildTable`, obsluha jQuery událostí a export `globalThis.PMPodhozy`. |
+| `pm-podhozy.js` | Výsledný spojený skript v kořeni repozitáře připravený k okamžitému načtení ve Forge Hammeru (generovaný ze `src/*.js` a `bundle.json`). |
+| `.github/workflows/build.yml` | CI/CD workflow Stavitele Aplikací (`PLATFORM_TARGET: "js_bundle"`, kontrola `node --check` na Node 24, publikace `.js`, `.txt`, `version.json` a `SHA256SUMS.txt` do `js-latest` a auditu do `diag-latest`). |
+
+---
+
+## 3. Ukládaná data (`FH.Storage`) a veřejné API
+
+- **Globální nastavení:**
+  - `PM_SnipeShowAll` — přepínač zobrazení všech pozic vs. jen pozic nad limitem v `#pm-snipe-box`.
+  - `PM_SnipeMinProfitFp`, `PM_SnipeMinProfitPct` — minimální čistý zisk v BV (výchozí `20`) a v `%` (výchozí `3`).
+  - `PM_SnipeSoundEnabled` — zapnutí/vypnutí zvukového upozornění.
+  - `PM_PodhozyMyGoldMult` — uložený vlastní zlatý násobek ze hry (výchozí záloha `1.45`).
+  - `PM_PodhozyOwnGoldMode`, `PM_PodhozyOwnCopperMode`, `PM_PodhozyGoldMode`, `PM_PodhozyGuildCopperMode` — zvolené režimy přepínačů násobků pro vlastní a cechovní/spojenecké VB.
+- **Data oddělená podle herního světa (`<world>`):**
+  - `PM_Podhozy_Guild_<world>` — cache ID a názvu vlastního cechu a seznamu členů.
+  - `PM_Podhozy_Social_<world>` — cache vztahů hráčů (soused / přítel / člen cechu / klan).
+  - `PM_Podhozy_Inspected_<world>` — snímky otevřených VB (max. `2500` záznamů podle `MAX_SAVED_INSPECTED`).
+  - `PM_Podhozy_SelfContribs_<world>` — aktivní vlastní příspěvky načtené z radnice.
+- **Veřejné rozhraní `globalThis.PMPodhozy`:**
+  - `render()`, `openOverview()`, `closeOverview()`, `evaluateOwnerRelation(ownerId)`, `isFavoritePlayer(playerId)`, `playChime()`.
+
+---
+
+## 4. Pravidla pro úpravy ve VS Code a Staviteli Aplikací
+
+1. Každý modul ve složce `src/*.js` musí začínat dvouřádkovou hlavičkou:
+   ```javascript
+   // STAVITEL_JS_APP: PmPodhozy
+   // STAVITEL_JS_OUT: pm-podhozy.js
+   ```
+2. Každý jednotlivý soubor `src/*.js` musí být samostatně syntakticky platný (`node --check`) a neměl by přesáhnout **~450 řádků**.
+3. Při jakékoliv úpravě souborů v `src/` ve VS Code **vždy rovnou přegeneruj i kořenový `pm-podhozy.js`** podle `bundle.json` a ověř všechny moduly i výsledek přes `node --check`.
+
+---
+
+## 5. Deník změn a náměty do budoucna (TODO)
+
+### Poslední stav (2026-12-20)
+- Provedena kompletní kontrola projektu: všech 9 modulů `src/*.js` i spojený `pm-podhozy.js` (2 824 řádků) jsou 100% synchronní a bez syntaktických chyb (`node --check` na Node 24).
+- Založen projektový deník `GEMINI.md`.
+
+### Volitelné náměty na budoucí vyčištění kódu (nízká priorita)
+- [ ] Odstranit nepoužívanou funkci `evaluateFavoriteOverviewRows` (~100 řádků) v `src/04-overview-box.js`, protože přehledové okno podhozů se u oblíbených hráčů (`★`) záměrně neotevírá.
+- [ ] Sloučit druhý síťový handler `GreatBuildingsService` z `src/06-own-guild-ui.js` do hlavního handleru v `src/02-storage-social.js`.
+- [ ] Sjednotit volání `openOrUpdateOverviewWindow()` (odstranit přebytečný argument `false`) a případně doplnit ochrannou kontrolu existence `FH` při předčasném načtení skriptu.
