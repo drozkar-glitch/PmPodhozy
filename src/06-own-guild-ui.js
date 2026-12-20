@@ -206,15 +206,6 @@
 			Calculator.BuildTable = wrappedBuildTable;
 		}
 
-		FH.proxy.addHandler('GreatBuildingsService', 'all', (data, postData) => {
-			const m = data?.requestMethod;
-			if (m === 'getConstruction' || m === 'contributeForgePoints') {
-				const reqArgs = extractMatchingRequestData(postData, m);
-				const reqOwnerId = parseInt(reqArgs?.[1], 10) || 0;
-				if (reqOwnerId && isFavoritePlayer(reqOwnerId)) closeOverviewWindowIfOpen();
-			}
-		});
-
 		$(document).off('click.pmFavStar').on('click.pmFavStar', '#OwnPartBox .set-favorite', function () {
 			const favPid = parseInt($(this).data('player-id') || FH.Main?.CurrentGB?.Entity?.player_id, 10) || 0;
 			setTimeout(() => {
@@ -274,7 +265,7 @@
 		});
 
 		$(document).off('click.pmOtherTips').on('click.pmOtherTips', '#OwnPartBox .pm-other-tips-bar', function (e) {
-			e.preventDefault(); e.stopPropagation(); openOrUpdateOverviewWindow(false);
+			e.preventDefault(); e.stopPropagation(); openOrUpdateOverviewWindow();
 		});
 
 
@@ -330,15 +321,20 @@
 		});
 	}
 
-	try { FH.Storage.removeItem?.('PM_Podhozy_ClosedRadar_' + getWorldCode()); } catch (_) {}
-	setupNetworkTrackers();
-	hookCalculators();
+	if (typeof FH === 'undefined' || !FH || !FH.proxy || !FH.Storage) {
+		console.warn('[PM-Podhozy] Forge Hammer (FH) neni pripraven, doplnek se nespustil.');
+		globalThis.__PM_PODHOZY_LOADED__ = false;
+	} else {
+		try { FH.Storage.removeItem?.('PM_Podhozy_ClosedRadar_' + getWorldCode()); } catch (_) {}
+		setupNetworkTrackers();
+		hookCalculators();
 
-	globalThis.PMPodhozy = {
-		render: renderIntoOwnPartBox,
-		openOverview: () => openOrUpdateOverviewWindow(),
-		closeOverview: closeOverviewWindowIfOpen,
-		evaluateOwnerRelation,
-		isFavoritePlayer,
-		playChime: () => playSnipeChime(true)
-	};
+		globalThis.PMPodhozy = {
+			render: renderIntoOwnPartBox,
+			openOverview: () => openOrUpdateOverviewWindow(),
+			closeOverview: closeOverviewWindowIfOpen,
+			evaluateOwnerRelation,
+			isFavoritePlayer,
+			playChime: () => playSnipeChime(true)
+		};
+	}

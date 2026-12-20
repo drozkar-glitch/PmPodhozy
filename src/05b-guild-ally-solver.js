@@ -229,7 +229,7 @@
 		const entity = gb?.Entity;
 		const rankings = gb?.Rankings;
 		if (!entity || !Array.isArray(rankings)) return null;
-		if (gb.isPreviousLevel || Parts?.IsPreviousLevel || Parts?.IsNextLevel) return null;
+		if (gb.isPreviousLevel || (typeof Parts !== 'undefined' && (Parts.IsPreviousLevel || Parts.IsNextLevel))) return null;
 
 		for (let idx = 0; idx < rankings.length; idx++) {
 			const entry = rankings[idx];

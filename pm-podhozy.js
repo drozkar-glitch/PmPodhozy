@@ -606,7 +606,7 @@
 				const reqOwnerId = parseInt(reqArgs?.[1], 10) || 0;
 				if (reqOwnerId) {
 					const relCheck = evaluateOwnerRelation(reqOwnerId);
-					if (!relCheck.allowed && (relCheck.reason === 'self' || relCheck.reason === 'guild' || relCheck.reason === 'guild_cached')) {
+					if (isFavoritePlayer(reqOwnerId) || (!relCheck.allowed && (relCheck.reason === 'self' || relCheck.reason === 'guild' || relCheck.reason === 'guild_cached'))) {
 						closeOverviewWindowIfOpen();
 					}
 				}
@@ -1072,7 +1072,7 @@
 
 	function computeSnipeData(shouldSaveSnapshot) {
 		const gb = FH.Main?.CurrentGB;
-		if (!gb || gb.isPreviousLevel || Parts?.IsPreviousLevel || Parts?.IsNextLevel) return null;
+		if (!gb || gb.isPreviousLevel || (typeof Parts !== 'undefined' && (Parts.IsPreviousLevel || Parts.IsNextLevel))) return null;
 		return computeSnipeDataForGb(gb.Entity, gb.Rankings, gb.Tier || gb.Entity?.tier, shouldSaveSnapshot, true);
 	}
 
@@ -1087,7 +1087,7 @@
 
 		const curGb = FH.Main?.CurrentGB;
 		if (curGb?.Entity && parseInt(curGb.Entity.id, 10) === entityId && parseInt(curGb.Entity.player_id, 10) === ownerId) {
-			if (!curGb.isPreviousLevel && !Parts?.IsPreviousLevel && !Parts?.IsNextLevel) {
+			if (!curGb.isPreviousLevel && !(typeof Parts !== 'undefined' && (Parts.IsPreviousLevel || Parts.IsNextLevel))) {
 				if (!ent) ent = curGb.Entity;
 				tierHint = tierHint || curGb.Tier || curGb.Entity?.tier || '';
 				isCurMatch = true;
@@ -1262,107 +1262,11 @@
 		return lo;
 	}
 
-	function evaluateFavoriteOverviewRows(playerId, rawRows, copperBoostPct, goldBoostPct, minFp, minPct) {
-		const copperMult = 1 + (copperBoostPct / 100);
-		const goldMult = 1 + (goldBoostPct / 100);
-		const roundFn = (FH.Main && typeof FH.Main.round === 'function') ? FH.Main.round : Math.round;
-		const candidates = [];
-		const heldRows = [];
-		const unchangedIdleRows = [];
-		const otherOpenRows = [];
-		let openCount = 0;
-		let changedCount = 0;
-
-		for (const r of rawRows) {
-			if (!r || !r.isOpen || r.maxProgress <= 0 || r.currentProgress >= r.maxProgress) continue;
-			openCount++;
-
-			const level = r.level;
-			const targetLevel = level + 1;
-			const curProg = r.currentProgress;
-			const maxProg = r.maxProgress;
-			const remainingFp = maxProg - curProg;
-			const snapKey = `${playerId}_${r.entityId}`;
-			const snap = inspectedGbs[snapKey] || null;
-			const thContrib = knownSelfContribs[snapKey] || null;
-			const isSameLevel = Boolean(snap && snap.level === level);
-			const isSameThLevel = Boolean(thContrib && thContrib.level === level);
-
-			const isGold = isGoldTierForLevel(r.cityEntityId, level, r.tierRaw || (isSameLevel && snap?.isGold ? 'gold' : ''), false, null);
-			const slotsCount = (isSameLevel && snap?.slotsCount) ? snap.slotsCount : (isGold ? 7 : ((level === 100 && canBuildingHaveGoldTier(r.cityEntityId)) ? 7 : 5));
-			const myMult = isGold ? goldMult : copperMult;
-			const tolMult = isGold ? 1.2 : 1.99;
-			const baseRewards = getBaseRewardsForLevel(r.cityEntityId, level, maxProg, isGold, slotsCount);
-			const fullTargets = baseRewards.map(b => b > 0 ? roundFn(b * myMult) : 0);
-
-			const knownSelfFp = isSameLevel ? (snap.selfFp || 0) : (isSameThLevel ? (thContrib.selfFp || 0) : 0);
-			const liveSelfPlace = (r.playerRank !== undefined && r.playerRank !== null && r.playerRank > 0)
-				? r.playerRank
-				: (isSameLevel ? snap.selfPlace : (isSameThLevel ? thContrib.selfPlace : null));
-			const hasSelfInGb = Boolean(knownSelfFp > 0 || (liveSelfPlace !== null && liveSelfPlace > 0));
-			const deltaFp = isSameLevel && snap ? (curProg - snap.invested) : curProg;
-			if (snap && (!isSameLevel || snap.invested !== curProg)) changedCount++;
-
-			if (hasSelfInGb) {
-				heldRows.push({
-					entityId: r.entityId, buildingName: r.buildingName, isGold, level, targetLevel,
-					currentProgress: curProg, maxProgress: maxProg, remainingFp,
-					heldPlace: liveSelfPlace, isLocked: Boolean(isSameLevel && snap?.lockedPlace !== null),
-					selfFp: knownSelfFp, heldProfit: 0, needsRecheck: false, deltaFp, rankDropped: false
-				});
-				continue;
-			}
-
-			const knownCompFps = (isSameLevel && snap && Array.isArray(snap.compFps)) ? snap.compFps : [];
-			const safeFullSpots = [];
-			for (let idx = 0; idx < fullTargets.length; idx++) {
-				const place = idx + 1;
-				const fullDep = fullTargets[idx] || 0;
-				if (fullDep <= 0 || fullDep >= remainingFp) continue;
-				const tolFp = baseRewards[idx] > 0 ? roundFn(baseRewards[idx] * tolMult) : 0;
-				if (isSameLevel && idx < knownCompFps.length && knownCompFps[idx] >= tolFp) continue;
-				if (!isSameLevel && idx > 0 && curProg < idx * tolFp) continue;
-				const minLock = solveBestCaseLockTotal(place, remainingFp, 0, knownCompFps);
-				if (minLock !== null && fullDep >= minLock) {
-					safeFullSpots.push({ place, deposit: fullDep });
-				}
-			}
-
-			if (safeFullSpots.length > 0) {
-				const placesLabel = safeFullSpots.length > 1
-					? `P${safeFullSpots[0].place}\u2013P${safeFullSpots[safeFullSpots.length - 1].place}`
-					: `P${safeFullSpots[0].place}`;
-				candidates.push({
-					entityId: r.entityId, buildingName: r.buildingName, isGold, level, targetLevel,
-					currentProgress: curProg, maxProgress: maxProg, remainingFp,
-					checkState: isSameLevel ? 'VERIFIED_OPEN' : 'ALLY_FULL',
-					isAllyFull: true, placesLabel, minLock: safeFullSpots[0].deposit, bestProfit: 0,
-					spotLines: safeFullSpots.slice(0, 3).map(s => `P${s.place}: pln\u00fd n\u00e1hoz ${FH.HTML.Format(s.deposit)} BV (\u2705 ji\u0161t\u011bno)`)
-				});
-			} else {
-				otherOpenRows.push({
-					entityId: r.entityId, buildingName: r.buildingName, isGold, level, targetLevel,
-					currentProgress: curProg, maxProgress: maxProg, remainingFp,
-					hasChangedSinceSnap: false, deltaFp, missingForP1: null
-				});
-			}
-		}
-
-		return {
-			isFavoriteAlly: true, minFp, minPct, copperBoostPct, goldBoostPct, openCount, changedCount,
-			candidates, heldRows, unchangedIdleRows, otherOpenRows, alertKeys: []
-		};
-	}
-
 	function evaluateOverviewRows(playerId, rawRows) {
 		ensureInspectedLoaded();
 		const { minFp, minPct } = getMinProfitSettings();
 		const copperBoostPct = getMyBoostPct('copper');
 		const goldBoostPct = getMyBoostPct('gold');
-		if (isFavoritePlayer(playerId)) {
-			return evaluateFavoriteOverviewRows(playerId, rawRows, copperBoostPct, goldBoostPct, minFp, minPct);
-		}
-
 		const copperMult = 1 + (copperBoostPct / 100);
 		const goldMult = 1 + (goldBoostPct / 100);
 		const roundFn = (FH.Main && typeof FH.Main.round === 'function') ? FH.Main.round : Math.round;
@@ -1830,10 +1734,10 @@
 		if ($('#OwnPartBox').length > 0) renderIntoOwnPartBox();
 
 		if (sourceType === 'overview') {
-			openOrUpdateOverviewWindow(false);
+			openOrUpdateOverviewWindow();
 		} else if (sourceType === 'visit') {
 			if ($('#pmSnipeOverviewBox').length > 0 || evalData.candidates.length > 0) {
-				openOrUpdateOverviewWindow(false);
+				openOrUpdateOverviewWindow();
 			}
 		}
 	}
@@ -2331,7 +2235,7 @@
 		const entity = gb?.Entity;
 		const rankings = gb?.Rankings;
 		if (!entity || !Array.isArray(rankings)) return null;
-		if (gb.isPreviousLevel || Parts?.IsPreviousLevel || Parts?.IsNextLevel) return null;
+		if (gb.isPreviousLevel || (typeof Parts !== 'undefined' && (Parts.IsPreviousLevel || Parts.IsNextLevel))) return null;
 
 		for (let idx = 0; idx < rankings.length; idx++) {
 			const entry = rankings[idx];
@@ -2685,15 +2589,6 @@
 			Calculator.BuildTable = wrappedBuildTable;
 		}
 
-		FH.proxy.addHandler('GreatBuildingsService', 'all', (data, postData) => {
-			const m = data?.requestMethod;
-			if (m === 'getConstruction' || m === 'contributeForgePoints') {
-				const reqArgs = extractMatchingRequestData(postData, m);
-				const reqOwnerId = parseInt(reqArgs?.[1], 10) || 0;
-				if (reqOwnerId && isFavoritePlayer(reqOwnerId)) closeOverviewWindowIfOpen();
-			}
-		});
-
 		$(document).off('click.pmFavStar').on('click.pmFavStar', '#OwnPartBox .set-favorite', function () {
 			const favPid = parseInt($(this).data('player-id') || FH.Main?.CurrentGB?.Entity?.player_id, 10) || 0;
 			setTimeout(() => {
@@ -2753,7 +2648,7 @@
 		});
 
 		$(document).off('click.pmOtherTips').on('click.pmOtherTips', '#OwnPartBox .pm-other-tips-bar', function (e) {
-			e.preventDefault(); e.stopPropagation(); openOrUpdateOverviewWindow(false);
+			e.preventDefault(); e.stopPropagation(); openOrUpdateOverviewWindow();
 		});
 
 
@@ -2809,16 +2704,21 @@
 		});
 	}
 
-	try { FH.Storage.removeItem?.('PM_Podhozy_ClosedRadar_' + getWorldCode()); } catch (_) {}
-	setupNetworkTrackers();
-	hookCalculators();
+	if (typeof FH === 'undefined' || !FH || !FH.proxy || !FH.Storage) {
+		console.warn('[PM-Podhozy] Forge Hammer (FH) neni pripraven, doplnek se nespustil.');
+		globalThis.__PM_PODHOZY_LOADED__ = false;
+	} else {
+		try { FH.Storage.removeItem?.('PM_Podhozy_ClosedRadar_' + getWorldCode()); } catch (_) {}
+		setupNetworkTrackers();
+		hookCalculators();
 
-	globalThis.PMPodhozy = {
-		render: renderIntoOwnPartBox,
-		openOverview: () => openOrUpdateOverviewWindow(),
-		closeOverview: closeOverviewWindowIfOpen,
-		evaluateOwnerRelation,
-		isFavoritePlayer,
-		playChime: () => playSnipeChime(true)
-	};
+		globalThis.PMPodhozy = {
+			render: renderIntoOwnPartBox,
+			openOverview: () => openOrUpdateOverviewWindow(),
+			closeOverview: closeOverviewWindowIfOpen,
+			evaluateOwnerRelation,
+			isFavoritePlayer,
+			playChime: () => playSnipeChime(true)
+		};
+	}
 })();

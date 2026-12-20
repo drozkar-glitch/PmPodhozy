@@ -382,7 +382,7 @@
 				const reqOwnerId = parseInt(reqArgs?.[1], 10) || 0;
 				if (reqOwnerId) {
 					const relCheck = evaluateOwnerRelation(reqOwnerId);
-					if (!relCheck.allowed && (relCheck.reason === 'self' || relCheck.reason === 'guild' || relCheck.reason === 'guild_cached')) {
+					if (isFavoritePlayer(reqOwnerId) || (!relCheck.allowed && (relCheck.reason === 'self' || relCheck.reason === 'guild' || relCheck.reason === 'guild_cached'))) {
 						closeOverviewWindowIfOpen();
 					}
 				}

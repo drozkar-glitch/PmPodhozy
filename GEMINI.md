@@ -80,10 +80,14 @@ Zásuvný modul pro **Forge Hammer** (Forge of Empires) pro výpočet 100% jist�
 ## 5. Deník změn a náměty do budoucna (TODO)
 
 ### Poslední stav (2026-12-20)
-- Provedena kompletní kontrola projektu: všech 9 modulů `src/*.js` i spojený `pm-podhozy.js` (2 824 řádků) jsou 100% synchronní a bez syntaktických chyb (`node --check` na Node 24).
+- Provedena kompletní kontrola projektu: všech 9 modulů `src/*.js` i spojený `pm-podhozy.js` jsou 100% synchronní a bez syntaktických chyb (`node --check` na Node 24).
 - Založen projektový deník `GEMINI.md`.
+- **Vyčištění kódu (hotovo):** spojený `pm-podhozy.js` má nyní 2 724 řádků a všechny moduly i celek prošly `node --check` i zkušebním načtením v Node (s atrapou `FH` i bez ní).
+  - Odstraněna nepoužívaná funkce `evaluateFavoriteOverviewRows` a její větev v `evaluateOverviewRows` (`src/04-overview-box.js`, nyní 253 řádků).
+  - Druhý síťový handler `GreatBuildingsService` z `src/06-own-guild-ui.js` sloučen do hlavního handleru v `src/02-storage-social.js` (zavírání okna podhozů u oblíbených hráčů `★` je součástí jeho podmínky).
+  - Odstraněn přebytečný argument `false` u `openOrUpdateOverviewWindow()`.
+  - Kontroly `Parts?.IsPreviousLevel` / `Parts?.IsNextLevel` nahrazeny bezpečným `typeof Parts !== 'undefined' && ...` (`src/03-snipe-box.js`, `src/05b-guild-ally-solver.js`).
+  - Inicializace na konci `src/06-own-guild-ui.js` je chráněná kontrolou existence `FH` (`FH.proxy`, `FH.Storage`); při předčasném načtení se skript nespustí, vypíše varování a vynuluje pojistku `__PM_PODHOZY_LOADED__`.
 
-### Volitelné náměty na budoucí vyčištění kódu (nízká priorita)
-- [ ] Odstranit nepoužívanou funkci `evaluateFavoriteOverviewRows` (~100 řádků) v `src/04-overview-box.js`, protože přehledové okno podhozů se u oblíbených hráčů (`★`) záměrně neotevírá.
-- [ ] Sloučit druhý síťový handler `GreatBuildingsService` z `src/06-own-guild-ui.js` do hlavního handleru v `src/02-storage-social.js`.
-- [ ] Sjednotit volání `openOrUpdateOverviewWindow()` (odstranit přebytečný argument `false`) a případně doplnit ochrannou kontrolu existence `FH` při předčasném načtení skriptu.
+### Náměty do budoucna (TODO)
+- [ ] Zatím žádné otevřené úpravy.

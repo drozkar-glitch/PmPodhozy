@@ -264,7 +264,7 @@
 
 	function computeSnipeData(shouldSaveSnapshot) {
 		const gb = FH.Main?.CurrentGB;
-		if (!gb || gb.isPreviousLevel || Parts?.IsPreviousLevel || Parts?.IsNextLevel) return null;
+		if (!gb || gb.isPreviousLevel || (typeof Parts !== 'undefined' && (Parts.IsPreviousLevel || Parts.IsNextLevel))) return null;
 		return computeSnipeDataForGb(gb.Entity, gb.Rankings, gb.Tier || gb.Entity?.tier, shouldSaveSnapshot, true);
 	}
 
@@ -279,7 +279,7 @@
 
 		const curGb = FH.Main?.CurrentGB;
 		if (curGb?.Entity && parseInt(curGb.Entity.id, 10) === entityId && parseInt(curGb.Entity.player_id, 10) === ownerId) {
-			if (!curGb.isPreviousLevel && !Parts?.IsPreviousLevel && !Parts?.IsNextLevel) {
+			if (!curGb.isPreviousLevel && !(typeof Parts !== 'undefined' && (Parts.IsPreviousLevel || Parts.IsNextLevel))) {
 				if (!ent) ent = curGb.Entity;
 				tierHint = tierHint || curGb.Tier || curGb.Entity?.tier || '';
 				isCurMatch = true;

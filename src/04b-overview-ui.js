@@ -257,10 +257,10 @@
 		if ($('#OwnPartBox').length > 0) renderIntoOwnPartBox();
 
 		if (sourceType === 'overview') {
-			openOrUpdateOverviewWindow(false);
+			openOrUpdateOverviewWindow();
 		} else if (sourceType === 'visit') {
 			if ($('#pmSnipeOverviewBox').length > 0 || evalData.candidates.length > 0) {
-				openOrUpdateOverviewWindow(false);
+				openOrUpdateOverviewWindow();
 			}
 		}
 	}
