@@ -36,20 +36,39 @@
 			return actualRemaining < ((inv.fp + 1) - nextFp);
 		}
 
+		const claimedPlacesByPid = boxMode === 'guild'
+			? peekGuildClaimedPlacesByPlayer(ownerId, ownerName, entity, curLevel, slotsCount)
+			: null;
+
 		const slotHolder = {};
 		let eIdx = 0;
 		let myHeldSlot = null;
 		for (const p of activeSlots) {
-			if (eIdx < extInvestors.length) {
+			slotHolder[p] = null;
+			while (eIdx < extInvestors.length) {
 				const cand = extInvestors[eIdx];
-				if (cand.fp >= minAcceptFp[p] || isExtLockedAtIdx(eIdx)) {
-					slotHolder[p] = cand;
-					if (cand.isSelf) myHeldSlot = p;
+				const lockedHere = isExtLockedAtIdx(eIdx);
+				const claimedHigherSlot = (!cand.isSelf && claimedPlacesByPid && cand.playerId > 0)
+					? (claimedPlacesByPid.get(cand.playerId) || 0)
+					: 0;
+				const isPartialForHigherClaim = Boolean(
+					claimedHigherSlot > 0 &&
+					claimedHigherSlot < p &&
+					!lockedHere &&
+					minAcceptFp[claimedHigherSlot] > 0 &&
+					cand.fp < minAcceptFp[claimedHigherSlot]
+				);
+				if (isPartialForHigherClaim) {
 					eIdx++;
 					continue;
 				}
+				if (cand.fp >= minAcceptFp[p] || lockedHere) {
+					slotHolder[p] = cand;
+					if (cand.isSelf) myHeldSlot = p;
+					eIdx++;
+				}
+				break;
 			}
-			slotHolder[p] = null;
 		}
 
 		const occupiedByOther = {};

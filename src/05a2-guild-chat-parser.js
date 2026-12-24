@@ -5,15 +5,15 @@
 		const raw = String(rawText || '').trim();
 		if (!raw) return { places: [], isAll: false, isCancel: false };
 
-		const isCancel = /\b(zp[e\u011b]t|ru[s\u0161][i\u00ed]m|storno|sry|sorry|omyl|nic|neberu)\b/i.test(raw);
-		if (mode === 'offer' && /\b(v[s\u0161]e(?:chno)?|all|voln[e\u00e9])\b/i.test(raw)) {
+		const normRaw = normChatMatchText(raw);
+		const isCancel = /\b(zpet|rusim|storno|sry|sorry|omyl|nic|neberu)\b/.test(normRaw);
+		if (mode === 'offer' && /\b(vse(?:chno|chny)?|all|full|volne)\b/.test(normRaw)) {
 			const all = [];
 			for (let p = 1; p <= slotsCount; p++) all.push(p);
 			return { places: all, isAll: true, isCancel: false };
 		}
 
 		const hasExplicitP = /\bp\s*[1-7]\b/i.test(raw);
-		const normRaw = normChatMatchText(raw);
 		const mentionsTarget = Boolean(
 			(contextHints?.ownerNorm && contextHints.ownerNorm.length >= 3 && normRaw.includes(contextHints.ownerNorm)) ||
 			(contextHints?.gbWord && contextHints.gbWord.length >= 4 && normRaw.includes(contextHints.gbWord))
@@ -23,14 +23,14 @@
 			return { places: [], isAll: false, isCancel: false };
 		}
 
-		let cleaned = raw
+		let cleaned = normRaw
 			.replace(/\(\s*[\d\s.,]+\s*\)/g, ' ')
 			.replace(/\[\s*[\d\s.,]+\s*\]/g, ' ')
-			.replace(/\b[12][.,](?:0\d*|8\d*|9\d*)\s*(?:x|\u00d7)?\b/gi, ' ')
-			.replace(/\b[12][.,]\d+\s*(?:x|\u00d7)\b/gi, ' ')
+			.replace(/\b[12][.,](?:0\d*|8\d*|9\d*)\s*(?:x|\u00d7)?\b/g, ' ')
+			.replace(/\b[12][.,]\d+\s*(?:x|\u00d7)\b/g, ' ')
 			.replace(/\b\d+(?:[.,]\d+)?\s*%/g, ' ')
-			.replace(/\b(?:lvl?|\u00farove\u0148|uroven|za|cca|od|do)\s*\d+\b/gi, ' ')
-			.replace(/\b\d+\s*(?:min|hod|h|s|sec|bv|fp|ks|sekt\w*)\b/gi, ' ')
+			.replace(/\b(?:lvl?|uroven|za|cca|od|do)\s*\d+\b/g, ' ')
+			.replace(/\b\d+\s*(?:min|hod|h|s|sec|bv|fp|ks|sekt\w*)\b/g, ' ')
 			.replace(/\b\d{2,}\b/g, ' ');
 
 		const found = [];
@@ -39,14 +39,14 @@
 			if (v >= 1 && v <= slotsCount && !found.includes(v)) found.push(v);
 		};
 
-		cleaned = cleaned.replace(/(?:p\s*)?([1-7])\s*(?:[-\u2013\u2014~]|a[\u017ez]|\.\.+)\s*(?:p\s*)?([1-7])\b/gi, (_, a, b) => {
+		cleaned = cleaned.replace(/(?:p\s*)?([1-7])\s*(?:[-\u2013\u2014~]|az|\.\.+)\s*(?:p\s*)?([1-7])\b/g, (_, a, b) => {
 			const s = Math.min(parseInt(a, 10), parseInt(b, 10));
 			const e = Math.max(parseInt(a, 10), parseInt(b, 10));
 			for (let k = s; k <= e; k++) pushPlace(k);
 			return ' ';
 		});
 
-		const singleRe = /(?:^|[^\w\d]|p\s*)([1-7])(?=$|[^\w\d])/gi;
+		const singleRe = /(?:^|[^\w\d]|p\s*)([1-7])(?=$|[^\w\d])/g;
 		let sm;
 		while ((sm = singleRe.exec(cleaned)) !== null) {
 			pushPlace(sm[1]);
@@ -55,19 +55,28 @@
 		return { places: found, isAll: false, isCancel };
 	}
 
-	function isMatchingGbAttachment(msg, ownerId, entityIdNum, cityEntityIdStr, curLevel) {
+	function isMatchingGbAttachment(msg, ownerId, entityIdNum, cityEntityIdStr, curLevel, allowNextLevel) {
 		const att = msg?.attachment;
-		if (!att || att.type !== 'great_building') return false;
+		if (!att || typeof att !== 'object') return false;
+		const attType = String(att.type?.value ?? att.type ?? '').trim().toLowerCase();
+		const attCityId = String(att.cityEntityId || att.city_entity_id || '');
+		if (attType !== 'great_building' && !(attCityId && attType.includes('building'))) return false;
+
 		const attOwnerId = parseInt(att.player?.player_id ?? att.player_id ?? att.playerId ?? att.ownerId, 10) || msg.senderId;
 		if (attOwnerId !== ownerId) return false;
-		const attEntityId = parseInt(att.entityId ?? att.entity_id, 10) || 0;
-		const attCityId = String(att.cityEntityId || att.city_entity_id || '');
-		const sameBuilding = (attEntityId > 0 && entityIdNum > 0)
-			? (attEntityId === entityIdNum)
-			: Boolean(attCityId && cityEntityIdStr && attCityId === cityEntityIdStr);
+
+		const attEntityId = parseInt(att.cityMapEntityId ?? att.entityId ?? att.entity_id, 10) || 0;
+		const sameBuilding = (attCityId && cityEntityIdStr)
+			? (attCityId === cityEntityIdStr)
+			: Boolean(attEntityId > 0 && entityIdNum > 0 && attEntityId === entityIdNum);
 		if (!sameBuilding) return false;
+
 		const attLv = (att.level !== undefined && att.level !== null && att.level !== '') ? parseInt(att.level, 10) : null;
-		if (attLv !== null && !Number.isNaN(attLv) && curLevel > 0 && attLv !== curLevel) return false;
+		if (attLv !== null && !Number.isNaN(attLv) && curLevel > 0) {
+			if (attLv === curLevel) return true;
+			if (allowNextLevel && attLv === curLevel + 1) return true;
+			return false;
+		}
 		return true;
 	}
 
@@ -85,9 +94,17 @@
 
 		let anchorIdx = -1;
 		for (let i = msgs.length - 1; i >= 0; i--) {
-			if (isMatchingGbAttachment(msgs[i], ownerId, entityIdNum, cityEntityIdStr, curLevel)) {
+			if (isMatchingGbAttachment(msgs[i], ownerId, entityIdNum, cityEntityIdStr, curLevel, false)) {
 				anchorIdx = i;
 				break;
+			}
+		}
+		if (anchorIdx < 0) {
+			for (let i = msgs.length - 1; i >= 0; i--) {
+				if (isMatchingGbAttachment(msgs[i], ownerId, entityIdNum, cityEntityIdStr, curLevel, true)) {
+					anchorIdx = i;
+					break;
+				}
 			}
 		}
 
@@ -114,11 +131,14 @@
 			let remainingTracker = null;
 			for (let i = anchorIdx + 1; i < msgs.length; i++) {
 				const m = msgs[i];
-				if (m.attachment && m.attachment.type === 'great_building') {
-					if (!isMatchingGbAttachment(m, ownerId, entityIdNum, cityEntityIdStr, curLevel)) {
-						otherGbStarted = true;
+				if (m.attachment && typeof m.attachment === 'object') {
+					const mAttType = String(m.attachment.type?.value ?? m.attachment.type ?? '').toLowerCase();
+					if (mAttType === 'great_building' || m.attachment.cityEntityId) {
+						if (!isMatchingGbAttachment(m, ownerId, entityIdNum, cityEntityIdStr, curLevel, true)) {
+							otherGbStarted = true;
+						}
+						continue;
 					}
-					continue;
 				}
 				if (!m.text || m.senderId <= 0) continue;
 
@@ -236,6 +256,18 @@
 		return detectGuildThreadRate(hit.convRec.title, isGold);
 	}
 
+	function peekGuildClaimedPlacesByPlayer(ownerId, ownerName, entity, curLevel, slotsCount) {
+		const hit = findRelevantGuildConvForGb(ownerId, ownerName, entity, curLevel, slotsCount);
+		if (!hit || !hit.analysis || !hit.analysis.matchedGb) return null;
+		const out = new Map();
+		for (const claim of hit.analysis.claimsBySender.values()) {
+			if (!claim.isSelf && claim.playerId > 0 && claim.place >= 1) {
+				out.set(claim.playerId, claim.place);
+			}
+		}
+		return out;
+	}
+
 	function resolveGuildChatDetails(ctx, occupiedByOther) {
 		const { ownerId, ownerName, entity, curLevel, isGold, slotsCount, extInvestors } = ctx;
 		const hit = findRelevantGuildConvForGb(ownerId, ownerName, entity, curLevel, slotsCount);
@@ -262,10 +294,13 @@
 			};
 		}
 
-		const occupiedOtherPids = new Set();
-		for (const k of Object.keys(occupiedByOther || {})) {
-			const occ = occupiedByOther[k];
-			if (occ && occ.playerId) occupiedOtherPids.add(occ.playerId);
+		const heldPlaceByPid = new Map();
+		for (const [placeKey, occ] of Object.entries(occupiedByOther || {})) {
+			const pNum = parseInt(placeKey, 10);
+			if (occ && occ.playerId > 0 && pNum >= 1) {
+				const prev = heldPlaceByPid.get(occ.playerId);
+				if (prev === undefined || pNum < prev) heldPlaceByPid.set(occ.playerId, pNum);
+			}
 		}
 		const partialByPid = new Map();
 		if (Array.isArray(extInvestors)) {
@@ -293,15 +328,19 @@
 			if (claim.isSelf) {
 				slots[p].isMine = true;
 				if (!myClaimedPlaces.includes(p)) myClaimedPlaces.push(p);
-			} else if (!occupiedOtherPids.has(claim.playerId)) {
-				const entry = {
-					playerId: claim.playerId,
-					playerName: claim.playerName || `Hr\u00e1\u010d #${claim.playerId}`,
-					place: p,
-					partialFp: partialByPid.get(claim.playerId) || 0
-				};
-				slots[p].otherClaims.push(entry);
-				pendingOtherList.push(entry);
+			} else {
+				const heldPlace = heldPlaceByPid.get(claim.playerId);
+				const fulfilledClaim = (heldPlace !== undefined && heldPlace <= p);
+				if (!fulfilledClaim) {
+					const entry = {
+						playerId: claim.playerId,
+						playerName: claim.playerName || `Hr\u00e1\u010d #${claim.playerId}`,
+						place: p,
+						partialFp: partialByPid.get(claim.playerId) || 0
+					};
+					slots[p].otherClaims.push(entry);
+					pendingOtherList.push(entry);
+				}
 			}
 		}
 

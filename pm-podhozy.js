@@ -2034,6 +2034,7 @@
 	const recentGuildConvsById = new Map();
 	let activeGuildConv = null;
 	let lastOpenedConvIsGuild = false;
+	let lastBrowsedCategory = '';
 	let guildChatMsgSeq = 0;
 
 	function normChatMatchText(str) {
@@ -2043,6 +2044,18 @@
 			.toLowerCase()
 			.replace(/\s+/g, ' ')
 			.trim();
+	}
+
+	function extractCategoryKind(rawVal) {
+		const rawStr = (rawVal && typeof rawVal === 'object')
+			? String(rawVal.value ?? rawVal.type ?? rawVal.name ?? rawVal.id ?? '')
+			: String(rawVal ?? '');
+		const low = rawStr.trim().toLowerCase();
+		if (low === 'guild' || low === 'clan') return 'guild';
+		if (low === 'social') return 'social';
+		if (low === 'official' || low === 'system' || low === 'announcements') return 'official';
+		if (low === 'private' || low === 'direct') return 'private';
+		return '';
 	}
 
 	function cleanGuildThreadTitle(rawTitle) {
@@ -2090,27 +2103,27 @@
 				if (!item || typeof item !== 'object' || item.id === '__lastCleanup') continue;
 				const cid = parseInt(item.id, 10);
 				if (!cid || Number.isNaN(cid)) continue;
-				const catType = String(item.type || '').trim().toLowerCase();
+				const catKind = extractCategoryKind(item.type ?? item.category);
 				const title = String(item.title || '').trim();
 				const prev = guildConvMetaById.get(cid);
 				guildConvMetaById.set(cid, {
-					type: catType || prev?.type || '',
+					type: catKind || prev?.type || '',
 					title: title || prev?.title || ''
 				});
 			}
 		}
 	}
 
-	function recordConvCategoryPayload(catObj) {
-		if (!catObj || typeof catObj !== 'object') return;
-		const catType = String(catObj.type || '').trim().toLowerCase();
-		if (!catType || !Array.isArray(catObj.teasers)) return;
-		for (const t of catObj.teasers) {
-			const cid = parseInt(t?.id, 10);
+	function recordTeasersWithKind(teasersArr, catKind) {
+		if (!catKind || !Array.isArray(teasersArr)) return;
+		for (const t of teasersArr) {
+			const cid = parseInt(t?.id ?? t?.conversationId, 10);
 			if (!cid || Number.isNaN(cid)) continue;
+			const itemKind = extractCategoryKind(t?.type ?? t?.category) || catKind;
 			const title = String(t?.title || '').trim();
-			guildConvMetaById.set(cid, { type: catType, title });
-			if (catType !== 'guild') {
+			const prevTitle = guildConvMetaById.get(cid)?.title || '';
+			guildConvMetaById.set(cid, { type: itemKind, title: title || prevTitle });
+			if (itemKind !== 'guild') {
 				recentGuildConvsById.delete(cid);
 				if (activeGuildConv && activeGuildConv.id === cid) {
 					activeGuildConv = null;
@@ -2122,26 +2135,109 @@
 		}
 	}
 
+	function ingestOverviewOrCategoryResponse(method, resp, reqArgs) {
+		if (!resp || typeof resp !== 'object') return;
+		const reqKind = extractCategoryKind(reqArgs?.[0]);
+		if (reqKind) lastBrowsedCategory = reqKind;
+
+		if (resp.category && typeof resp.category === 'object') {
+			const ck = extractCategoryKind(resp.category.type ?? resp.category.category) || reqKind;
+			if (ck) {
+				lastBrowsedCategory = ck;
+				recordTeasersWithKind(resp.category.teasers, ck);
+			}
+		}
+		if (Array.isArray(resp.categories)) {
+			for (const cObj of resp.categories) {
+				const ck = extractCategoryKind(cObj?.type ?? cObj?.category ?? cObj?.id);
+				if (ck && Array.isArray(cObj?.teasers)) recordTeasersWithKind(cObj.teasers, ck);
+			}
+		} else if (resp.categories && typeof resp.categories === 'object') {
+			for (const [k, cObj] of Object.entries(resp.categories)) {
+				const ck = extractCategoryKind(cObj?.type ?? k);
+				const arr = Array.isArray(cObj) ? cObj : cObj?.teasers;
+				if (ck && Array.isArray(arr)) recordTeasersWithKind(arr, ck);
+			}
+		}
+		for (const [fieldKey, mappedKind] of [
+			['clanTeasers', 'guild'], ['guildTeasers', 'guild'], ['clan', 'guild'], ['guild', 'guild'],
+			['socialTeasers', 'social'], ['social', 'social'],
+			['systemTeasers', 'official'], ['officialTeasers', 'official'], ['official', 'official'], ['system', 'official']
+		]) {
+			const sub = resp[fieldKey];
+			if (Array.isArray(sub)) recordTeasersWithKind(sub, mappedKind);
+			else if (sub && typeof sub === 'object' && Array.isArray(sub.teasers)) recordTeasersWithKind(sub.teasers, mappedKind);
+		}
+		if (Array.isArray(resp.teasers)) {
+			const topKind = extractCategoryKind(resp.type ?? resp.category ?? resp.activeCategory)
+				|| reqKind
+				|| (method === 'getOverview' && (parseInt(FH.Guild?.ID, 10) > 0 || myClanId > 0) ? 'guild' : '');
+			if (topKind) {
+				lastBrowsedCategory = topKind;
+				recordTeasersWithKind(resp.teasers, topKind);
+			}
+		}
+	}
+
+	function checkConvParticipantsGuildStatus(conv) {
+		const pids = new Set();
+		const myId = parseInt(FH.Player?.ID, 10) || 0;
+		if (Array.isArray(conv?.messages)) {
+			for (const m of conv.messages) {
+				const pid = parseInt(m?.sender?.player_id ?? m?.player?.player_id, 10);
+				if (pid > 0 && pid !== myId) pids.add(pid);
+			}
+		}
+		if (Array.isArray(conv?.participants)) {
+			for (const p of conv.participants) {
+				const pid = parseInt(p?.player_id ?? p?.player?.player_id ?? p?.id ?? p, 10);
+				if (pid > 0 && pid !== myId) pids.add(pid);
+			}
+		}
+		let confirmedGuildCount = 0;
+		for (const pid of pids) {
+			const rel = evaluateOwnerRelation(pid);
+			if (rel.reason === 'guild' || rel.reason === 'guild_cached') {
+				confirmedGuildCount++;
+				continue;
+			}
+			const d = FH.Players?.Dict?.[pid];
+			const meta = playerMeta.get(pid);
+			const explicitNonGuild = (d?.IsGuildMember === false) || (meta?.isGuildMember === false) || rel.allowed === true;
+			if (explicitNonGuild) return { hasNonGuild: true, confirmedGuildCount };
+		}
+		return { hasNonGuild: false, confirmedGuildCount };
+	}
+
 	function isConfirmedGuildConversation(conv) {
 		if (!conv || typeof conv !== 'object') return false;
 		const cid = parseInt(conv.id, 10);
 		if (!cid || Number.isNaN(cid)) return false;
 		if (Array.isArray(conv.adminIds) && conv.adminIds.length === 0) return false;
-		if (conv.isDirect === true || conv.isPrivate === true) return false;
+		if (conv.isDirect === true || conv.isPrivate === true || conv.type === 1) return false;
 
 		seedGuildConvHeadersFromFH();
 		const meta = guildConvMetaById.get(cid);
 		if (meta?.type === 'social' || meta?.type === 'official' || meta?.type === 'private') return false;
 		if (meta?.type === 'guild') return true;
 
-		const rawType = conv.type ?? conv.category;
-		if (typeof rawType === 'string') {
-			const low = rawType.trim().toLowerCase();
-			if (low === 'guild' || low === 'clan') return true;
-			if (low === 'social' || low === 'official' || low === 'private' || low === 'direct') return false;
-		} else if (typeof rawType === 'number') {
-			if (rawType === 3 || rawType === 7) return true;
-			if (rawType === 1 || rawType === 2) return false;
+		if (conv.type === 3 || conv.type === 7) return true;
+		if (conv.isClanConversation === true || conv.isGuildConversation === true || conv.clanOnly === true) return true;
+		if (conv.clanId !== undefined && conv.clanId !== null && parseInt(conv.clanId, 10) > 0) return true;
+
+		const directKind = extractCategoryKind(conv.category ?? conv.categoryType ?? conv.type);
+		if (directKind === 'guild') return true;
+		if (directKind === 'social' || directKind === 'official' || directKind === 'private') return false;
+
+		const pStatus = checkConvParticipantsGuildStatus(conv);
+		if (pStatus.hasNonGuild) {
+			guildConvMetaById.set(cid, { type: 'social', title: String(conv.title || '').trim() });
+			return false;
+		}
+		if (lastBrowsedCategory === 'social' || lastBrowsedCategory === 'official') return false;
+		if (lastBrowsedCategory === 'guild') return true;
+		if (Array.isArray(conv.adminIds) && conv.adminIds.length > 0 && pStatus.confirmedGuildCount >= 1 && (parseInt(FH.Guild?.ID, 10) > 0 || myClanId > 0)) {
+			return true;
 		}
 		return false;
 	}
@@ -2286,49 +2382,49 @@
 			if (FH.Main?.OpenConversation) ingestConversationOpen(FH.Main.OpenConversation);
 		}, { once: true, passive: true });
 
-		FH.proxy.addHandler('ConversationService', 'getOverviewForCategory', (data) => {
-			recordConvCategoryPayload(data?.responseData?.category);
-		});
+		FH.proxy.addHandler('ConversationService', 'all', (data, postData) => {
+			const m = data?.requestMethod;
+			const resp = data?.responseData;
+			if (!m) return;
+			const reqArgs = extractMatchingRequestData(postData, m);
 
-		FH.proxy.addHandler('ConversationService', 'getCategory', (data) => {
-			recordConvCategoryPayload(data?.responseData);
-		});
-
-		FH.proxy.addHandler('ConversationService', 'getConversation', (data) => {
-			ingestConversationOpen(data?.responseData);
-			if ($('#OwnPartBoxBody').length > 0) scheduleActiveBoxRefresh(25);
-		});
-
-		FH.proxy.addHandler('ConversationService', 'getMessages', (data, postData) => {
-			const msgs = Array.isArray(data?.responseData) ? data.responseData : data?.responseData?.messages;
-			if (!Array.isArray(msgs) || msgs.length === 0) return;
-			const reqArgs = extractMatchingRequestData(postData, 'getMessages');
-			const cid = parseInt(reqArgs?.[0] ?? msgs[0]?.conversationId, 10) || activeGuildConv?.id || 0;
-			const rec = cid ? recentGuildConvsById.get(cid) : null;
-			if (!rec) return;
-			const firstId = parseInt(msgs[0]?.id, 10) || 0;
-			const lastId = parseInt(msgs[msgs.length - 1]?.id, 10) || 0;
-			const newestFirst = msgs.length > 1 && (firstId > lastId || (firstId === 0 && lastId === 0));
-			if (mergeMessagesIntoGuildConv(rec, msgs, newestFirst) && $('#OwnPartBoxBody').length > 0) {
-				scheduleActiveBoxRefresh(25);
+			if (m === 'getOverview' || m === 'getOverviewForCategory' || m === 'getCategory' || m === 'getTeasers') {
+				ingestOverviewOrCategoryResponse(m, resp, reqArgs);
+				return;
 			}
-		});
-
-		FH.proxy.addHandler('ConversationService', 'sendMessage', (data, postData) => {
-			const msg = data?.responseData;
-			if (!msg || typeof msg !== 'object') return;
-			const reqArgs = extractMatchingRequestData(postData, 'sendMessage');
-			const cid = parseInt(msg.conversationId ?? reqArgs?.[0], 10) || (lastOpenedConvIsGuild ? activeGuildConv?.id : 0) || 0;
-			const rec = cid ? recentGuildConvsById.get(cid) : null;
-			if (!rec) return;
-			if (mergeMessagesIntoGuildConv(rec, [msg], false) && $('#OwnPartBoxBody').length > 0) {
-				scheduleActiveBoxRefresh(20);
+			if (m === 'getConversation') {
+				ingestConversationOpen(resp);
+				if ($('#OwnPartBoxBody').length > 0) scheduleActiveBoxRefresh(25);
+				return;
 			}
-		});
-
-		FH.proxy.addHandler('ConversationService', 'markMessageRead', () => {
-			if (activeGuildConv && activeGuildConv.closedAt === 0) {
-				activeGuildConv.closedAt = Date.now();
+			if (m === 'getMessages') {
+				const msgs = Array.isArray(resp) ? resp : resp?.messages;
+				if (!Array.isArray(msgs) || msgs.length === 0) return;
+				const cid = parseInt(reqArgs?.[0] ?? msgs[0]?.conversationId, 10) || activeGuildConv?.id || 0;
+				const rec = cid ? recentGuildConvsById.get(cid) : null;
+				if (!rec) return;
+				const firstId = parseInt(msgs[0]?.id, 10) || 0;
+				const lastId = parseInt(msgs[msgs.length - 1]?.id, 10) || 0;
+				const newestFirst = msgs.length > 1 && (firstId > lastId || (firstId === 0 && lastId === 0));
+				if (mergeMessagesIntoGuildConv(rec, msgs, newestFirst) && $('#OwnPartBoxBody').length > 0) {
+					scheduleActiveBoxRefresh(25);
+				}
+				return;
+			}
+			if (m === 'sendMessage') {
+				if (!resp || typeof resp !== 'object') return;
+				const cid = parseInt(resp.conversationId ?? reqArgs?.[0], 10) || (lastOpenedConvIsGuild ? activeGuildConv?.id : 0) || 0;
+				const rec = cid ? recentGuildConvsById.get(cid) : null;
+				if (!rec) return;
+				if (mergeMessagesIntoGuildConv(rec, [resp], false) && $('#OwnPartBoxBody').length > 0) {
+					scheduleActiveBoxRefresh(20);
+				}
+				return;
+			}
+			if (m === 'markMessageRead') {
+				if (activeGuildConv && activeGuildConv.closedAt === 0) {
+					activeGuildConv.closedAt = Date.now();
+				}
 			}
 		});
 
@@ -2351,15 +2447,15 @@
 		const raw = String(rawText || '').trim();
 		if (!raw) return { places: [], isAll: false, isCancel: false };
 
-		const isCancel = /\b(zp[e\u011b]t|ru[s\u0161][i\u00ed]m|storno|sry|sorry|omyl|nic|neberu)\b/i.test(raw);
-		if (mode === 'offer' && /\b(v[s\u0161]e(?:chno)?|all|voln[e\u00e9])\b/i.test(raw)) {
+		const normRaw = normChatMatchText(raw);
+		const isCancel = /\b(zpet|rusim|storno|sry|sorry|omyl|nic|neberu)\b/.test(normRaw);
+		if (mode === 'offer' && /\b(vse(?:chno|chny)?|all|full|volne)\b/.test(normRaw)) {
 			const all = [];
 			for (let p = 1; p <= slotsCount; p++) all.push(p);
 			return { places: all, isAll: true, isCancel: false };
 		}
 
 		const hasExplicitP = /\bp\s*[1-7]\b/i.test(raw);
-		const normRaw = normChatMatchText(raw);
 		const mentionsTarget = Boolean(
 			(contextHints?.ownerNorm && contextHints.ownerNorm.length >= 3 && normRaw.includes(contextHints.ownerNorm)) ||
 			(contextHints?.gbWord && contextHints.gbWord.length >= 4 && normRaw.includes(contextHints.gbWord))
@@ -2369,14 +2465,14 @@
 			return { places: [], isAll: false, isCancel: false };
 		}
 
-		let cleaned = raw
+		let cleaned = normRaw
 			.replace(/\(\s*[\d\s.,]+\s*\)/g, ' ')
 			.replace(/\[\s*[\d\s.,]+\s*\]/g, ' ')
-			.replace(/\b[12][.,](?:0\d*|8\d*|9\d*)\s*(?:x|\u00d7)?\b/gi, ' ')
-			.replace(/\b[12][.,]\d+\s*(?:x|\u00d7)\b/gi, ' ')
+			.replace(/\b[12][.,](?:0\d*|8\d*|9\d*)\s*(?:x|\u00d7)?\b/g, ' ')
+			.replace(/\b[12][.,]\d+\s*(?:x|\u00d7)\b/g, ' ')
 			.replace(/\b\d+(?:[.,]\d+)?\s*%/g, ' ')
-			.replace(/\b(?:lvl?|\u00farove\u0148|uroven|za|cca|od|do)\s*\d+\b/gi, ' ')
-			.replace(/\b\d+\s*(?:min|hod|h|s|sec|bv|fp|ks|sekt\w*)\b/gi, ' ')
+			.replace(/\b(?:lvl?|uroven|za|cca|od|do)\s*\d+\b/g, ' ')
+			.replace(/\b\d+\s*(?:min|hod|h|s|sec|bv|fp|ks|sekt\w*)\b/g, ' ')
 			.replace(/\b\d{2,}\b/g, ' ');
 
 		const found = [];
@@ -2385,14 +2481,14 @@
 			if (v >= 1 && v <= slotsCount && !found.includes(v)) found.push(v);
 		};
 
-		cleaned = cleaned.replace(/(?:p\s*)?([1-7])\s*(?:[-\u2013\u2014~]|a[\u017ez]|\.\.+)\s*(?:p\s*)?([1-7])\b/gi, (_, a, b) => {
+		cleaned = cleaned.replace(/(?:p\s*)?([1-7])\s*(?:[-\u2013\u2014~]|az|\.\.+)\s*(?:p\s*)?([1-7])\b/g, (_, a, b) => {
 			const s = Math.min(parseInt(a, 10), parseInt(b, 10));
 			const e = Math.max(parseInt(a, 10), parseInt(b, 10));
 			for (let k = s; k <= e; k++) pushPlace(k);
 			return ' ';
 		});
 
-		const singleRe = /(?:^|[^\w\d]|p\s*)([1-7])(?=$|[^\w\d])/gi;
+		const singleRe = /(?:^|[^\w\d]|p\s*)([1-7])(?=$|[^\w\d])/g;
 		let sm;
 		while ((sm = singleRe.exec(cleaned)) !== null) {
 			pushPlace(sm[1]);
@@ -2401,19 +2497,28 @@
 		return { places: found, isAll: false, isCancel };
 	}
 
-	function isMatchingGbAttachment(msg, ownerId, entityIdNum, cityEntityIdStr, curLevel) {
+	function isMatchingGbAttachment(msg, ownerId, entityIdNum, cityEntityIdStr, curLevel, allowNextLevel) {
 		const att = msg?.attachment;
-		if (!att || att.type !== 'great_building') return false;
+		if (!att || typeof att !== 'object') return false;
+		const attType = String(att.type?.value ?? att.type ?? '').trim().toLowerCase();
+		const attCityId = String(att.cityEntityId || att.city_entity_id || '');
+		if (attType !== 'great_building' && !(attCityId && attType.includes('building'))) return false;
+
 		const attOwnerId = parseInt(att.player?.player_id ?? att.player_id ?? att.playerId ?? att.ownerId, 10) || msg.senderId;
 		if (attOwnerId !== ownerId) return false;
-		const attEntityId = parseInt(att.entityId ?? att.entity_id, 10) || 0;
-		const attCityId = String(att.cityEntityId || att.city_entity_id || '');
-		const sameBuilding = (attEntityId > 0 && entityIdNum > 0)
-			? (attEntityId === entityIdNum)
-			: Boolean(attCityId && cityEntityIdStr && attCityId === cityEntityIdStr);
+
+		const attEntityId = parseInt(att.cityMapEntityId ?? att.entityId ?? att.entity_id, 10) || 0;
+		const sameBuilding = (attCityId && cityEntityIdStr)
+			? (attCityId === cityEntityIdStr)
+			: Boolean(attEntityId > 0 && entityIdNum > 0 && attEntityId === entityIdNum);
 		if (!sameBuilding) return false;
+
 		const attLv = (att.level !== undefined && att.level !== null && att.level !== '') ? parseInt(att.level, 10) : null;
-		if (attLv !== null && !Number.isNaN(attLv) && curLevel > 0 && attLv !== curLevel) return false;
+		if (attLv !== null && !Number.isNaN(attLv) && curLevel > 0) {
+			if (attLv === curLevel) return true;
+			if (allowNextLevel && attLv === curLevel + 1) return true;
+			return false;
+		}
 		return true;
 	}
 
@@ -2431,9 +2536,17 @@
 
 		let anchorIdx = -1;
 		for (let i = msgs.length - 1; i >= 0; i--) {
-			if (isMatchingGbAttachment(msgs[i], ownerId, entityIdNum, cityEntityIdStr, curLevel)) {
+			if (isMatchingGbAttachment(msgs[i], ownerId, entityIdNum, cityEntityIdStr, curLevel, false)) {
 				anchorIdx = i;
 				break;
+			}
+		}
+		if (anchorIdx < 0) {
+			for (let i = msgs.length - 1; i >= 0; i--) {
+				if (isMatchingGbAttachment(msgs[i], ownerId, entityIdNum, cityEntityIdStr, curLevel, true)) {
+					anchorIdx = i;
+					break;
+				}
 			}
 		}
 
@@ -2460,11 +2573,14 @@
 			let remainingTracker = null;
 			for (let i = anchorIdx + 1; i < msgs.length; i++) {
 				const m = msgs[i];
-				if (m.attachment && m.attachment.type === 'great_building') {
-					if (!isMatchingGbAttachment(m, ownerId, entityIdNum, cityEntityIdStr, curLevel)) {
-						otherGbStarted = true;
+				if (m.attachment && typeof m.attachment === 'object') {
+					const mAttType = String(m.attachment.type?.value ?? m.attachment.type ?? '').toLowerCase();
+					if (mAttType === 'great_building' || m.attachment.cityEntityId) {
+						if (!isMatchingGbAttachment(m, ownerId, entityIdNum, cityEntityIdStr, curLevel, true)) {
+							otherGbStarted = true;
+						}
+						continue;
 					}
-					continue;
 				}
 				if (!m.text || m.senderId <= 0) continue;
 
@@ -2582,6 +2698,18 @@
 		return detectGuildThreadRate(hit.convRec.title, isGold);
 	}
 
+	function peekGuildClaimedPlacesByPlayer(ownerId, ownerName, entity, curLevel, slotsCount) {
+		const hit = findRelevantGuildConvForGb(ownerId, ownerName, entity, curLevel, slotsCount);
+		if (!hit || !hit.analysis || !hit.analysis.matchedGb) return null;
+		const out = new Map();
+		for (const claim of hit.analysis.claimsBySender.values()) {
+			if (!claim.isSelf && claim.playerId > 0 && claim.place >= 1) {
+				out.set(claim.playerId, claim.place);
+			}
+		}
+		return out;
+	}
+
 	function resolveGuildChatDetails(ctx, occupiedByOther) {
 		const { ownerId, ownerName, entity, curLevel, isGold, slotsCount, extInvestors } = ctx;
 		const hit = findRelevantGuildConvForGb(ownerId, ownerName, entity, curLevel, slotsCount);
@@ -2608,10 +2736,13 @@
 			};
 		}
 
-		const occupiedOtherPids = new Set();
-		for (const k of Object.keys(occupiedByOther || {})) {
-			const occ = occupiedByOther[k];
-			if (occ && occ.playerId) occupiedOtherPids.add(occ.playerId);
+		const heldPlaceByPid = new Map();
+		for (const [placeKey, occ] of Object.entries(occupiedByOther || {})) {
+			const pNum = parseInt(placeKey, 10);
+			if (occ && occ.playerId > 0 && pNum >= 1) {
+				const prev = heldPlaceByPid.get(occ.playerId);
+				if (prev === undefined || pNum < prev) heldPlaceByPid.set(occ.playerId, pNum);
+			}
 		}
 		const partialByPid = new Map();
 		if (Array.isArray(extInvestors)) {
@@ -2639,15 +2770,19 @@
 			if (claim.isSelf) {
 				slots[p].isMine = true;
 				if (!myClaimedPlaces.includes(p)) myClaimedPlaces.push(p);
-			} else if (!occupiedOtherPids.has(claim.playerId)) {
-				const entry = {
-					playerId: claim.playerId,
-					playerName: claim.playerName || `Hr\u00e1\u010d #${claim.playerId}`,
-					place: p,
-					partialFp: partialByPid.get(claim.playerId) || 0
-				};
-				slots[p].otherClaims.push(entry);
-				pendingOtherList.push(entry);
+			} else {
+				const heldPlace = heldPlaceByPid.get(claim.playerId);
+				const fulfilledClaim = (heldPlace !== undefined && heldPlace <= p);
+				if (!fulfilledClaim) {
+					const entry = {
+						playerId: claim.playerId,
+						playerName: claim.playerName || `Hr\u00e1\u010d #${claim.playerId}`,
+						place: p,
+						partialFp: partialByPid.get(claim.playerId) || 0
+					};
+					slots[p].otherClaims.push(entry);
+					pendingOtherList.push(entry);
+				}
 			}
 		}
 
@@ -2705,20 +2840,39 @@
 			return actualRemaining < ((inv.fp + 1) - nextFp);
 		}
 
+		const claimedPlacesByPid = boxMode === 'guild'
+			? peekGuildClaimedPlacesByPlayer(ownerId, ownerName, entity, curLevel, slotsCount)
+			: null;
+
 		const slotHolder = {};
 		let eIdx = 0;
 		let myHeldSlot = null;
 		for (const p of activeSlots) {
-			if (eIdx < extInvestors.length) {
+			slotHolder[p] = null;
+			while (eIdx < extInvestors.length) {
 				const cand = extInvestors[eIdx];
-				if (cand.fp >= minAcceptFp[p] || isExtLockedAtIdx(eIdx)) {
-					slotHolder[p] = cand;
-					if (cand.isSelf) myHeldSlot = p;
+				const lockedHere = isExtLockedAtIdx(eIdx);
+				const claimedHigherSlot = (!cand.isSelf && claimedPlacesByPid && cand.playerId > 0)
+					? (claimedPlacesByPid.get(cand.playerId) || 0)
+					: 0;
+				const isPartialForHigherClaim = Boolean(
+					claimedHigherSlot > 0 &&
+					claimedHigherSlot < p &&
+					!lockedHere &&
+					minAcceptFp[claimedHigherSlot] > 0 &&
+					cand.fp < minAcceptFp[claimedHigherSlot]
+				);
+				if (isPartialForHigherClaim) {
 					eIdx++;
 					continue;
 				}
+				if (cand.fp >= minAcceptFp[p] || lockedHere) {
+					slotHolder[p] = cand;
+					if (cand.isSelf) myHeldSlot = p;
+					eIdx++;
+				}
+				break;
 			}
-			slotHolder[p] = null;
 		}
 
 		const occupiedByOther = {};

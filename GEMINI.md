@@ -90,7 +90,8 @@ Zásuvný modul pro **Forge Hammer** (Forge of Empires) pro výpočet 100% jist�
   - V záhlaví `#pm-guild-box` přibyl kompaktní řádek `.pm-guild-chat-bar` s názvem cechovního vlákna, rozsahem vypsaných pozic majitele (`Vypsáno: 1–5`), vlastní zapsanou pozicí (`🎯 Ty: P1`) a varováním na pozice zamluvené v chatu jiným spoluhráčem, který ještě nedokončil vklad (`⚠️ P2: Behemontus`), včetně živého příjmu WebSocket zpráv `ConversationService.getNewMessage` i po zavření okna zpráv.
   - Přímo u řádků pozic `P1–P5` / `P1–P7` se zobrazuje `🎯 Tvoje z chatu`, `⚠️ V chatu: <Jméno>` (s oranžovým varováním na tlačítku vkladu, dokud hráč BV skutečně nevloží) a `🔒 Nevypsáno` u pozic, které majitel v chatu nevypsal.
   - V režimu `Tab` se automaticky detekuje sazba z názvu cechovního vlákna (např. u zlatých úrovní `1,5×` ve vlákně `1.5` vs. vlastní zlatý bonus s ochranou `1,2×` ve vlákně `1.2`, u mědi ochrana `1,99×` / `1,9×` podle názvu vlákna) i poté, co FoE při kliknutí na *Otevřít* zavře okno zpráv (`markMessageRead`).
-  - Všech 11 modulů `src/*.js` (každý pod 420 řádky) i spojený `pm-podhozy.js` (3 449 řádků) ověřeny přes `node --check` a sadu 12 simulačních testů na Node 24.
+  - Doplněno odchytávání úvodního `ConversationService.getOverview` i kategorie `'clan'` (`conv.type === 2` v záložce Cech) a ochrana proti falešnému obsazení nižší pozice (`P4`) částečným vkladem hráče, který si v chatu zamluvil vyšší pozici (`P2`).
+  - Všech 11 modulů `src/*.js` (každý pod 425 řádky) i spojený `pm-podhozy.js` (3 603 řádků) ověřeny přes `node --check` a sadu 16 simulačních testů na Node 24.
 
 ### Předchozí stav (2026-12-20)
 - Provedena kompletní kontrola projektu: všech 9 modulů `src/*.js` i spojený `pm-podhozy.js` jsou 100% synchronní a bez syntaktických chyb (`node --check` na Node 24).

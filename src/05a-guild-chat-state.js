@@ -10,6 +10,7 @@
 	const recentGuildConvsById = new Map();
 	let activeGuildConv = null;
 	let lastOpenedConvIsGuild = false;
+	let lastBrowsedCategory = '';
 	let guildChatMsgSeq = 0;
 
 	function normChatMatchText(str) {
@@ -19,6 +20,18 @@
 			.toLowerCase()
 			.replace(/\s+/g, ' ')
 			.trim();
+	}
+
+	function extractCategoryKind(rawVal) {
+		const rawStr = (rawVal && typeof rawVal === 'object')
+			? String(rawVal.value ?? rawVal.type ?? rawVal.name ?? rawVal.id ?? '')
+			: String(rawVal ?? '');
+		const low = rawStr.trim().toLowerCase();
+		if (low === 'guild' || low === 'clan') return 'guild';
+		if (low === 'social') return 'social';
+		if (low === 'official' || low === 'system' || low === 'announcements') return 'official';
+		if (low === 'private' || low === 'direct') return 'private';
+		return '';
 	}
 
 	function cleanGuildThreadTitle(rawTitle) {
@@ -66,27 +79,27 @@
 				if (!item || typeof item !== 'object' || item.id === '__lastCleanup') continue;
 				const cid = parseInt(item.id, 10);
 				if (!cid || Number.isNaN(cid)) continue;
-				const catType = String(item.type || '').trim().toLowerCase();
+				const catKind = extractCategoryKind(item.type ?? item.category);
 				const title = String(item.title || '').trim();
 				const prev = guildConvMetaById.get(cid);
 				guildConvMetaById.set(cid, {
-					type: catType || prev?.type || '',
+					type: catKind || prev?.type || '',
 					title: title || prev?.title || ''
 				});
 			}
 		}
 	}
 
-	function recordConvCategoryPayload(catObj) {
-		if (!catObj || typeof catObj !== 'object') return;
-		const catType = String(catObj.type || '').trim().toLowerCase();
-		if (!catType || !Array.isArray(catObj.teasers)) return;
-		for (const t of catObj.teasers) {
-			const cid = parseInt(t?.id, 10);
+	function recordTeasersWithKind(teasersArr, catKind) {
+		if (!catKind || !Array.isArray(teasersArr)) return;
+		for (const t of teasersArr) {
+			const cid = parseInt(t?.id ?? t?.conversationId, 10);
 			if (!cid || Number.isNaN(cid)) continue;
+			const itemKind = extractCategoryKind(t?.type ?? t?.category) || catKind;
 			const title = String(t?.title || '').trim();
-			guildConvMetaById.set(cid, { type: catType, title });
-			if (catType !== 'guild') {
+			const prevTitle = guildConvMetaById.get(cid)?.title || '';
+			guildConvMetaById.set(cid, { type: itemKind, title: title || prevTitle });
+			if (itemKind !== 'guild') {
 				recentGuildConvsById.delete(cid);
 				if (activeGuildConv && activeGuildConv.id === cid) {
 					activeGuildConv = null;
@@ -98,26 +111,109 @@
 		}
 	}
 
+	function ingestOverviewOrCategoryResponse(method, resp, reqArgs) {
+		if (!resp || typeof resp !== 'object') return;
+		const reqKind = extractCategoryKind(reqArgs?.[0]);
+		if (reqKind) lastBrowsedCategory = reqKind;
+
+		if (resp.category && typeof resp.category === 'object') {
+			const ck = extractCategoryKind(resp.category.type ?? resp.category.category) || reqKind;
+			if (ck) {
+				lastBrowsedCategory = ck;
+				recordTeasersWithKind(resp.category.teasers, ck);
+			}
+		}
+		if (Array.isArray(resp.categories)) {
+			for (const cObj of resp.categories) {
+				const ck = extractCategoryKind(cObj?.type ?? cObj?.category ?? cObj?.id);
+				if (ck && Array.isArray(cObj?.teasers)) recordTeasersWithKind(cObj.teasers, ck);
+			}
+		} else if (resp.categories && typeof resp.categories === 'object') {
+			for (const [k, cObj] of Object.entries(resp.categories)) {
+				const ck = extractCategoryKind(cObj?.type ?? k);
+				const arr = Array.isArray(cObj) ? cObj : cObj?.teasers;
+				if (ck && Array.isArray(arr)) recordTeasersWithKind(arr, ck);
+			}
+		}
+		for (const [fieldKey, mappedKind] of [
+			['clanTeasers', 'guild'], ['guildTeasers', 'guild'], ['clan', 'guild'], ['guild', 'guild'],
+			['socialTeasers', 'social'], ['social', 'social'],
+			['systemTeasers', 'official'], ['officialTeasers', 'official'], ['official', 'official'], ['system', 'official']
+		]) {
+			const sub = resp[fieldKey];
+			if (Array.isArray(sub)) recordTeasersWithKind(sub, mappedKind);
+			else if (sub && typeof sub === 'object' && Array.isArray(sub.teasers)) recordTeasersWithKind(sub.teasers, mappedKind);
+		}
+		if (Array.isArray(resp.teasers)) {
+			const topKind = extractCategoryKind(resp.type ?? resp.category ?? resp.activeCategory)
+				|| reqKind
+				|| (method === 'getOverview' && (parseInt(FH.Guild?.ID, 10) > 0 || myClanId > 0) ? 'guild' : '');
+			if (topKind) {
+				lastBrowsedCategory = topKind;
+				recordTeasersWithKind(resp.teasers, topKind);
+			}
+		}
+	}
+
+	function checkConvParticipantsGuildStatus(conv) {
+		const pids = new Set();
+		const myId = parseInt(FH.Player?.ID, 10) || 0;
+		if (Array.isArray(conv?.messages)) {
+			for (const m of conv.messages) {
+				const pid = parseInt(m?.sender?.player_id ?? m?.player?.player_id, 10);
+				if (pid > 0 && pid !== myId) pids.add(pid);
+			}
+		}
+		if (Array.isArray(conv?.participants)) {
+			for (const p of conv.participants) {
+				const pid = parseInt(p?.player_id ?? p?.player?.player_id ?? p?.id ?? p, 10);
+				if (pid > 0 && pid !== myId) pids.add(pid);
+			}
+		}
+		let confirmedGuildCount = 0;
+		for (const pid of pids) {
+			const rel = evaluateOwnerRelation(pid);
+			if (rel.reason === 'guild' || rel.reason === 'guild_cached') {
+				confirmedGuildCount++;
+				continue;
+			}
+			const d = FH.Players?.Dict?.[pid];
+			const meta = playerMeta.get(pid);
+			const explicitNonGuild = (d?.IsGuildMember === false) || (meta?.isGuildMember === false) || rel.allowed === true;
+			if (explicitNonGuild) return { hasNonGuild: true, confirmedGuildCount };
+		}
+		return { hasNonGuild: false, confirmedGuildCount };
+	}
+
 	function isConfirmedGuildConversation(conv) {
 		if (!conv || typeof conv !== 'object') return false;
 		const cid = parseInt(conv.id, 10);
 		if (!cid || Number.isNaN(cid)) return false;
 		if (Array.isArray(conv.adminIds) && conv.adminIds.length === 0) return false;
-		if (conv.isDirect === true || conv.isPrivate === true) return false;
+		if (conv.isDirect === true || conv.isPrivate === true || conv.type === 1) return false;
 
 		seedGuildConvHeadersFromFH();
 		const meta = guildConvMetaById.get(cid);
 		if (meta?.type === 'social' || meta?.type === 'official' || meta?.type === 'private') return false;
 		if (meta?.type === 'guild') return true;
 
-		const rawType = conv.type ?? conv.category;
-		if (typeof rawType === 'string') {
-			const low = rawType.trim().toLowerCase();
-			if (low === 'guild' || low === 'clan') return true;
-			if (low === 'social' || low === 'official' || low === 'private' || low === 'direct') return false;
-		} else if (typeof rawType === 'number') {
-			if (rawType === 3 || rawType === 7) return true;
-			if (rawType === 1 || rawType === 2) return false;
+		if (conv.type === 3 || conv.type === 7) return true;
+		if (conv.isClanConversation === true || conv.isGuildConversation === true || conv.clanOnly === true) return true;
+		if (conv.clanId !== undefined && conv.clanId !== null && parseInt(conv.clanId, 10) > 0) return true;
+
+		const directKind = extractCategoryKind(conv.category ?? conv.categoryType ?? conv.type);
+		if (directKind === 'guild') return true;
+		if (directKind === 'social' || directKind === 'official' || directKind === 'private') return false;
+
+		const pStatus = checkConvParticipantsGuildStatus(conv);
+		if (pStatus.hasNonGuild) {
+			guildConvMetaById.set(cid, { type: 'social', title: String(conv.title || '').trim() });
+			return false;
+		}
+		if (lastBrowsedCategory === 'social' || lastBrowsedCategory === 'official') return false;
+		if (lastBrowsedCategory === 'guild') return true;
+		if (Array.isArray(conv.adminIds) && conv.adminIds.length > 0 && pStatus.confirmedGuildCount >= 1 && (parseInt(FH.Guild?.ID, 10) > 0 || myClanId > 0)) {
+			return true;
 		}
 		return false;
 	}
@@ -262,49 +358,49 @@
 			if (FH.Main?.OpenConversation) ingestConversationOpen(FH.Main.OpenConversation);
 		}, { once: true, passive: true });
 
-		FH.proxy.addHandler('ConversationService', 'getOverviewForCategory', (data) => {
-			recordConvCategoryPayload(data?.responseData?.category);
-		});
+		FH.proxy.addHandler('ConversationService', 'all', (data, postData) => {
+			const m = data?.requestMethod;
+			const resp = data?.responseData;
+			if (!m) return;
+			const reqArgs = extractMatchingRequestData(postData, m);
 
-		FH.proxy.addHandler('ConversationService', 'getCategory', (data) => {
-			recordConvCategoryPayload(data?.responseData);
-		});
-
-		FH.proxy.addHandler('ConversationService', 'getConversation', (data) => {
-			ingestConversationOpen(data?.responseData);
-			if ($('#OwnPartBoxBody').length > 0) scheduleActiveBoxRefresh(25);
-		});
-
-		FH.proxy.addHandler('ConversationService', 'getMessages', (data, postData) => {
-			const msgs = Array.isArray(data?.responseData) ? data.responseData : data?.responseData?.messages;
-			if (!Array.isArray(msgs) || msgs.length === 0) return;
-			const reqArgs = extractMatchingRequestData(postData, 'getMessages');
-			const cid = parseInt(reqArgs?.[0] ?? msgs[0]?.conversationId, 10) || activeGuildConv?.id || 0;
-			const rec = cid ? recentGuildConvsById.get(cid) : null;
-			if (!rec) return;
-			const firstId = parseInt(msgs[0]?.id, 10) || 0;
-			const lastId = parseInt(msgs[msgs.length - 1]?.id, 10) || 0;
-			const newestFirst = msgs.length > 1 && (firstId > lastId || (firstId === 0 && lastId === 0));
-			if (mergeMessagesIntoGuildConv(rec, msgs, newestFirst) && $('#OwnPartBoxBody').length > 0) {
-				scheduleActiveBoxRefresh(25);
+			if (m === 'getOverview' || m === 'getOverviewForCategory' || m === 'getCategory' || m === 'getTeasers') {
+				ingestOverviewOrCategoryResponse(m, resp, reqArgs);
+				return;
 			}
-		});
-
-		FH.proxy.addHandler('ConversationService', 'sendMessage', (data, postData) => {
-			const msg = data?.responseData;
-			if (!msg || typeof msg !== 'object') return;
-			const reqArgs = extractMatchingRequestData(postData, 'sendMessage');
-			const cid = parseInt(msg.conversationId ?? reqArgs?.[0], 10) || (lastOpenedConvIsGuild ? activeGuildConv?.id : 0) || 0;
-			const rec = cid ? recentGuildConvsById.get(cid) : null;
-			if (!rec) return;
-			if (mergeMessagesIntoGuildConv(rec, [msg], false) && $('#OwnPartBoxBody').length > 0) {
-				scheduleActiveBoxRefresh(20);
+			if (m === 'getConversation') {
+				ingestConversationOpen(resp);
+				if ($('#OwnPartBoxBody').length > 0) scheduleActiveBoxRefresh(25);
+				return;
 			}
-		});
-
-		FH.proxy.addHandler('ConversationService', 'markMessageRead', () => {
-			if (activeGuildConv && activeGuildConv.closedAt === 0) {
-				activeGuildConv.closedAt = Date.now();
+			if (m === 'getMessages') {
+				const msgs = Array.isArray(resp) ? resp : resp?.messages;
+				if (!Array.isArray(msgs) || msgs.length === 0) return;
+				const cid = parseInt(reqArgs?.[0] ?? msgs[0]?.conversationId, 10) || activeGuildConv?.id || 0;
+				const rec = cid ? recentGuildConvsById.get(cid) : null;
+				if (!rec) return;
+				const firstId = parseInt(msgs[0]?.id, 10) || 0;
+				const lastId = parseInt(msgs[msgs.length - 1]?.id, 10) || 0;
+				const newestFirst = msgs.length > 1 && (firstId > lastId || (firstId === 0 && lastId === 0));
+				if (mergeMessagesIntoGuildConv(rec, msgs, newestFirst) && $('#OwnPartBoxBody').length > 0) {
+					scheduleActiveBoxRefresh(25);
+				}
+				return;
+			}
+			if (m === 'sendMessage') {
+				if (!resp || typeof resp !== 'object') return;
+				const cid = parseInt(resp.conversationId ?? reqArgs?.[0], 10) || (lastOpenedConvIsGuild ? activeGuildConv?.id : 0) || 0;
+				const rec = cid ? recentGuildConvsById.get(cid) : null;
+				if (!rec) return;
+				if (mergeMessagesIntoGuildConv(rec, [resp], false) && $('#OwnPartBoxBody').length > 0) {
+					scheduleActiveBoxRefresh(20);
+				}
+				return;
+			}
+			if (m === 'markMessageRead') {
+				if (activeGuildConv && activeGuildConv.closedAt === 0) {
+					activeGuildConv.closedAt = Date.now();
+				}
 			}
 		});
 
