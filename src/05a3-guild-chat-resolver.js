@@ -1,6 +1,36 @@
 // STAVITEL_JS_APP: PmPodhozy
 // STAVITEL_JS_OUT: pm-podhozy.js
 
+	function detectGuildThreadRate(rawTitle, isGold) {
+		const title = String(rawTitle || '').trim();
+		if (!title) return null;
+		let copperMult = null;
+		let goldMult = null;
+
+		const multRe = /(?:^|[^\d.,])([12][.,]\d{1,2})(?![.,]\d)\s*(?:x|\u00d7)?/gi;
+		let m;
+		while ((m = multRe.exec(title)) !== null) {
+			const val = parseFloat(m[1].replace(',', '.'));
+			if (Number.isNaN(val)) continue;
+			if (val >= 1.78 && val <= 2.05) copperMult = val;
+			else if (val >= 1.08 && val <= 1.75) goldMult = val;
+		}
+		if (copperMult === null && /(?:^|[^\d.,])2\s*(?:x|\u00d7)(?![\d])/i.test(title)) {
+			copperMult = 2.0;
+		}
+		const pctRe = /(?:^|[^\d.,])(\d{1,3}(?:[.,]\d{1,2})?)\s*%/g;
+		while ((m = pctRe.exec(title)) !== null) {
+			const pct = parseFloat(m[1].replace(',', '.'));
+			if (Number.isNaN(pct)) continue;
+			if (pct >= 78 && pct <= 105 && copperMult === null) copperMult = Math.round((1 + (pct / 100)) * 10000) / 10000;
+			else if (pct >= 8 && pct <= 75 && goldMult === null) goldMult = Math.round((1 + (pct / 100)) * 10000) / 10000;
+		}
+
+		const chosen = isGold ? goldMult : copperMult;
+		if (chosen === null) return null;
+		return { mult: chosen, pct: Math.round((chosen - 1) * 10000) / 100 };
+	}
+
 	function findRelevantGuildConvForGb(ownerId, ownerName, entity, curLevel, slotsCount, liveState) {
 		if (!lastOpenedConvIsGuild || !activeGuildConv || !activeGuildConv.isGuild) return null;
 		const now = Date.now();
@@ -46,6 +76,11 @@
 	function resolveGuildChatDetails(ctx, occupiedByOther, myHeldSlot) {
 		const { ownerId, ownerName, entity, curLevel, isGold, slotsCount, extInvestors } = ctx;
 		const myId = parseInt(FH.Player?.ID, 10) || 0;
+		const myPlayerName = String(
+			FH.Player?.Name ||
+			(myId > 0 ? (playerMeta.get(myId)?.name || FH.Players?.Dict?.[myId]?.PlayerName) : '') ||
+			'Ty'
+		).trim() || 'Ty';
 
 		const heldPlaceByPid = new Map();
 		const holderByPlace = new Map();
@@ -85,6 +120,7 @@
 				threadTitle,
 				threadFullTitle,
 				threadRate,
+				myPlayerName,
 				matchedGb: false,
 				batchSize: 1,
 				batchPos: 1,
@@ -103,6 +139,7 @@
 				isOffered,
 				isUnoffered: Boolean(analysis.hasExplicitOffer && !isOffered),
 				isMine: false,
+				sharedBatchOk: false,
 				otherClaims: []
 			};
 		}
@@ -114,6 +151,7 @@
 			if (!slots[p]) continue;
 			if (claim.isSelf) {
 				slots[p].isMine = true;
+				if (claim.sharedBatchOk) slots[p].sharedBatchOk = true;
 				if (!myClaimedPlaces.includes(p)) myClaimedPlaces.push(p);
 			} else {
 				const heldPlace = heldPlaceByPid.get(claim.playerId);
@@ -123,7 +161,8 @@
 						playerId: claim.playerId,
 						playerName: claim.playerName || `Hr\u00e1\u010d #${claim.playerId}`,
 						place: p,
-						partialFp: partialByPid.get(claim.playerId) || 0
+						partialFp: partialByPid.get(claim.playerId) || 0,
+						sharedBatchOk: Boolean(claim.sharedBatchOk)
 					};
 					slots[p].otherClaims.push(entry);
 					pendingOtherList.push(entry);
@@ -139,6 +178,7 @@
 			threadTitle,
 			threadFullTitle,
 			threadRate,
+			myPlayerName,
 			matchedGb: true,
 			matchType: analysis.matchType,
 			batchSize: analysis.batchSize || 1,

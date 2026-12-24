@@ -218,42 +218,79 @@
 		return false;
 	}
 
-	function normalizeConvMessage(m) {
+	function normalizeConvMessage(m, assumeSelf) {
 		if (!m || typeof m !== 'object') return null;
 		const msgId = parseInt(m.id ?? m.messageId, 10);
+		const myId = parseInt(FH.Player?.ID, 10) || 0;
 		const senderObj = (m.sender && typeof m.sender === 'object') ? m.sender : ((m.player && typeof m.player === 'object') ? m.player : null);
-		const senderId = parseInt(senderObj?.player_id ?? senderObj?.id, 10) || 0;
-		const senderName = String(senderObj?.name || '').trim();
+		let senderId = parseInt(senderObj?.player_id ?? senderObj?.id ?? m.senderId ?? m.player_id, 10) || 0;
+		if (senderId <= 0 && (assumeSelf || senderObj?.is_self === true || m.is_self === true || m.isSelf === true)) {
+			senderId = myId;
+		}
+		const senderName = String(senderObj?.name || (senderId === myId ? (FH.Player?.Name || '') : '') || '').trim();
 		if (senderId > 0 && senderName && !playerMeta.has(senderId)) {
-			playerMeta.set(senderId, { name: senderName, isSelf: senderId === parseInt(FH.Player?.ID, 10), isNeighbor: false, isFriend: false, isGuildMember: undefined, clanId: null, clanName: '' });
+			playerMeta.set(senderId, { name: senderName, isSelf: senderId === myId, isNeighbor: false, isFriend: false, isGuildMember: undefined, clanId: null, clanName: '' });
 		}
 		const text = String(m.text ?? '').trim();
 		const attachment = (m.attachment && typeof m.attachment === 'object') ? m.attachment : null;
 		if (!text && !attachment) return null;
+		const attSig = attachment
+			? `${attachment.type?.value ?? attachment.type ?? ''}:${attachment.cityEntityId ?? attachment.city_entity_id ?? ''}:${attachment.level ?? ''}:${attachment.cityMapEntityId ?? attachment.entityId ?? ''}`
+			: '';
 		return {
 			id: (!Number.isNaN(msgId) && msgId > 0) ? msgId : 0,
 			seq: ++guildChatMsgSeq,
 			senderId,
 			senderName: senderName || (senderId > 0 ? (playerMeta.get(senderId)?.name || FH.Players?.Dict?.[senderId]?.PlayerName || `Hr\u00e1\u010d #${senderId}`) : ''),
 			text,
-			attachment
+			attachment,
+			attSig,
+			ingestedAt: Date.now()
 		};
 	}
 
-	function mergeMessagesIntoGuildConv(rec, rawMsgs, reverseUntaggedBatch) {
+	function mergeMessagesIntoGuildConv(rec, rawMsgs, reverseUntaggedBatch, assumeSelf) {
 		if (!rec || !Array.isArray(rawMsgs) || rawMsgs.length === 0) return false;
 		const list = reverseUntaggedBatch ? rawMsgs.slice().reverse() : rawMsgs;
+		const isSingleIncremental = list.length === 1;
 		let changed = false;
 
 		for (const raw of list) {
-			const norm = normalizeConvMessage(raw);
+			const norm = normalizeConvMessage(raw, assumeSelf);
 			if (!norm) continue;
+			if (isSingleIncremental && rec.messages.length > 0) {
+				const tailStart = Math.max(0, rec.messages.length - 4);
+				let dupEntry = null;
+				for (let t = rec.messages.length - 1; t >= tailStart; t--) {
+					const prev = rec.messages[t];
+					if (
+						prev.senderId === norm.senderId &&
+						prev.text === norm.text &&
+						prev.attSig === norm.attSig &&
+						(norm.id === 0 || prev.id === 0 || prev.id === norm.id) &&
+						Math.abs(norm.ingestedAt - (prev.ingestedAt || 0)) < 4500
+					) {
+						dupEntry = prev;
+						break;
+					}
+				}
+				if (dupEntry) {
+					if (dupEntry.id === 0 && norm.id > 0) {
+						rec.msgMap.delete(`seq_${dupEntry.seq}`);
+						dupEntry.id = norm.id;
+						rec.msgMap.set(`id_${dupEntry.id}`, dupEntry);
+						changed = true;
+					}
+					continue;
+				}
+			}
 			const key = norm.id > 0 ? `id_${norm.id}` : `seq_${norm.seq}`;
 			const existing = rec.msgMap.get(key);
 			if (existing) {
 				if (existing.text !== norm.text || Boolean(existing.attachment) !== Boolean(norm.attachment)) {
 					existing.text = norm.text;
 					existing.attachment = norm.attachment || existing.attachment;
+					existing.attSig = norm.attSig || existing.attSig;
 					changed = true;
 				}
 			} else {
@@ -309,43 +346,17 @@
 		if (Array.isArray(conv.messages) && conv.messages.length > 0) {
 			const firstId = parseInt(conv.messages[0]?.id, 10) || 0;
 			const lastId = parseInt(conv.messages[conv.messages.length - 1]?.id, 10) || 0;
+			if (firstId === 0 && lastId === 0 && rec.msgMap.size > 0) {
+				rec.msgMap.clear();
+				rec.messages = [];
+			}
 			const newestFirst = conv.messages.length > 1 && (firstId > lastId || (firstId === 0 && lastId === 0));
-			mergeMessagesIntoGuildConv(rec, conv.messages, newestFirst);
+			mergeMessagesIntoGuildConv(rec, conv.messages, newestFirst, false);
 		}
 
 		activeGuildConv = rec;
 		lastOpenedConvIsGuild = true;
 		return true;
-	}
-
-	function detectGuildThreadRate(rawTitle, isGold) {
-		const title = String(rawTitle || '').trim();
-		if (!title) return null;
-		let copperMult = null;
-		let goldMult = null;
-
-		const multRe = /(?:^|[^\d.,])([12][.,]\d{1,2})(?![.,]\d)\s*(?:x|\u00d7)?/gi;
-		let m;
-		while ((m = multRe.exec(title)) !== null) {
-			const val = parseFloat(m[1].replace(',', '.'));
-			if (Number.isNaN(val)) continue;
-			if (val >= 1.78 && val <= 2.05) copperMult = val;
-			else if (val >= 1.08 && val <= 1.75) goldMult = val;
-		}
-		if (copperMult === null && /(?:^|[^\d.,])2\s*(?:x|\u00d7)(?![\d])/i.test(title)) {
-			copperMult = 2.0;
-		}
-		const pctRe = /(?:^|[^\d.,])(\d{1,3}(?:[.,]\d{1,2})?)\s*%/g;
-		while ((m = pctRe.exec(title)) !== null) {
-			const pct = parseFloat(m[1].replace(',', '.'));
-			if (Number.isNaN(pct)) continue;
-			if (pct >= 78 && pct <= 105 && copperMult === null) copperMult = Math.round((1 + (pct / 100)) * 10000) / 10000;
-			else if (pct >= 8 && pct <= 75 && goldMult === null) goldMult = Math.round((1 + (pct / 100)) * 10000) / 10000;
-		}
-
-		const chosen = isGold ? goldMult : copperMult;
-		if (chosen === null) return null;
-		return { mult: chosen, pct: Math.round((chosen - 1) * 10000) / 100 };
 	}
 
 	function setupGuildChatTrackers() {
@@ -376,23 +387,29 @@
 			if (m === 'getMessages') {
 				const msgs = Array.isArray(resp) ? resp : resp?.messages;
 				if (!Array.isArray(msgs) || msgs.length === 0) return;
-				const cid = parseInt(reqArgs?.[0] ?? msgs[0]?.conversationId, 10) || activeGuildConv?.id || 0;
+				const cid = parseInt(reqArgs?.[0]?.conversationId ?? reqArgs?.[0] ?? msgs[0]?.conversationId, 10) || activeGuildConv?.id || 0;
 				const rec = cid ? recentGuildConvsById.get(cid) : null;
 				if (!rec) return;
 				const firstId = parseInt(msgs[0]?.id, 10) || 0;
 				const lastId = parseInt(msgs[msgs.length - 1]?.id, 10) || 0;
 				const newestFirst = msgs.length > 1 && (firstId > lastId || (firstId === 0 && lastId === 0));
-				if (mergeMessagesIntoGuildConv(rec, msgs, newestFirst) && $('#OwnPartBoxBody').length > 0) {
+				if (mergeMessagesIntoGuildConv(rec, msgs, newestFirst, false) && $('#OwnPartBoxBody').length > 0) {
 					scheduleActiveBoxRefresh(25);
 				}
 				return;
 			}
 			if (m === 'sendMessage') {
-				if (!resp || typeof resp !== 'object') return;
-				const cid = parseInt(resp.conversationId ?? reqArgs?.[0], 10) || (lastOpenedConvIsGuild ? activeGuildConv?.id : 0) || 0;
+				const reqCid = parseInt(reqArgs?.[0]?.conversationId ?? reqArgs?.[0], 10) || 0;
+				const cid = parseInt(resp?.conversationId ?? resp?.conversation_id, 10) || reqCid || (lastOpenedConvIsGuild ? activeGuildConv?.id : 0) || 0;
 				const rec = cid ? recentGuildConvsById.get(cid) : null;
 				if (!rec) return;
-				if (mergeMessagesIntoGuildConv(rec, [resp], false) && $('#OwnPartBoxBody').length > 0) {
+				const reqText = typeof reqArgs?.[1] === 'string'
+					? reqArgs[1]
+					: (typeof reqArgs?.[0]?.text === 'string' ? reqArgs[0].text : (typeof reqArgs?.[0] === 'string' ? reqArgs[0] : ''));
+				const msgObj = (resp && typeof resp === 'object' && !Array.isArray(resp) && (resp.text !== undefined || resp.attachment))
+					? resp
+					: (reqText ? { text: reqText } : null);
+				if (msgObj && mergeMessagesIntoGuildConv(rec, [msgObj], false, true) && $('#OwnPartBoxBody').length > 0) {
 					scheduleActiveBoxRefresh(20);
 				}
 				return;
@@ -406,12 +423,19 @@
 
 		if (typeof FH.proxy.addWsHandler === 'function') {
 			FH.proxy.addWsHandler('ConversationService', 'getNewMessage', (data) => {
-				const msg = data?.responseData || data;
+				const raw = data?.responseData ?? data;
+				if (!raw || typeof raw !== 'object') return;
+				const msg = Array.isArray(raw)
+					? (typeof raw[1] === 'object' ? raw[1] : raw[0])
+					: (raw.message && typeof raw.message === 'object' ? raw.message : raw);
 				if (!msg || typeof msg !== 'object') return;
-				const cid = parseInt(msg.conversationId, 10) || 0;
+				const arrCid = Array.isArray(raw) && typeof raw[0] === 'number' ? raw[0] : 0;
+				const cid = parseInt(msg.conversationId ?? msg.conversation_id ?? raw.conversationId ?? raw.conversation_id ?? arrCid, 10)
+					|| (lastOpenedConvIsGuild && activeGuildConv && activeGuildConv.closedAt === 0 ? activeGuildConv.id : 0)
+					|| 0;
 				const rec = cid ? recentGuildConvsById.get(cid) : null;
 				if (!rec) return;
-				if (mergeMessagesIntoGuildConv(rec, [msg], false) && $('#OwnPartBoxBody').length > 0) {
+				if (mergeMessagesIntoGuildConv(rec, [msg], false, false) && $('#OwnPartBoxBody').length > 0) {
 					scheduleActiveBoxRefresh(20);
 				}
 			});

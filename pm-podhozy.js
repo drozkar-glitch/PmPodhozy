@@ -2243,42 +2243,79 @@
 		return false;
 	}
 
-	function normalizeConvMessage(m) {
+	function normalizeConvMessage(m, assumeSelf) {
 		if (!m || typeof m !== 'object') return null;
 		const msgId = parseInt(m.id ?? m.messageId, 10);
+		const myId = parseInt(FH.Player?.ID, 10) || 0;
 		const senderObj = (m.sender && typeof m.sender === 'object') ? m.sender : ((m.player && typeof m.player === 'object') ? m.player : null);
-		const senderId = parseInt(senderObj?.player_id ?? senderObj?.id, 10) || 0;
-		const senderName = String(senderObj?.name || '').trim();
+		let senderId = parseInt(senderObj?.player_id ?? senderObj?.id ?? m.senderId ?? m.player_id, 10) || 0;
+		if (senderId <= 0 && (assumeSelf || senderObj?.is_self === true || m.is_self === true || m.isSelf === true)) {
+			senderId = myId;
+		}
+		const senderName = String(senderObj?.name || (senderId === myId ? (FH.Player?.Name || '') : '') || '').trim();
 		if (senderId > 0 && senderName && !playerMeta.has(senderId)) {
-			playerMeta.set(senderId, { name: senderName, isSelf: senderId === parseInt(FH.Player?.ID, 10), isNeighbor: false, isFriend: false, isGuildMember: undefined, clanId: null, clanName: '' });
+			playerMeta.set(senderId, { name: senderName, isSelf: senderId === myId, isNeighbor: false, isFriend: false, isGuildMember: undefined, clanId: null, clanName: '' });
 		}
 		const text = String(m.text ?? '').trim();
 		const attachment = (m.attachment && typeof m.attachment === 'object') ? m.attachment : null;
 		if (!text && !attachment) return null;
+		const attSig = attachment
+			? `${attachment.type?.value ?? attachment.type ?? ''}:${attachment.cityEntityId ?? attachment.city_entity_id ?? ''}:${attachment.level ?? ''}:${attachment.cityMapEntityId ?? attachment.entityId ?? ''}`
+			: '';
 		return {
 			id: (!Number.isNaN(msgId) && msgId > 0) ? msgId : 0,
 			seq: ++guildChatMsgSeq,
 			senderId,
 			senderName: senderName || (senderId > 0 ? (playerMeta.get(senderId)?.name || FH.Players?.Dict?.[senderId]?.PlayerName || `Hr\u00e1\u010d #${senderId}`) : ''),
 			text,
-			attachment
+			attachment,
+			attSig,
+			ingestedAt: Date.now()
 		};
 	}
 
-	function mergeMessagesIntoGuildConv(rec, rawMsgs, reverseUntaggedBatch) {
+	function mergeMessagesIntoGuildConv(rec, rawMsgs, reverseUntaggedBatch, assumeSelf) {
 		if (!rec || !Array.isArray(rawMsgs) || rawMsgs.length === 0) return false;
 		const list = reverseUntaggedBatch ? rawMsgs.slice().reverse() : rawMsgs;
+		const isSingleIncremental = list.length === 1;
 		let changed = false;
 
 		for (const raw of list) {
-			const norm = normalizeConvMessage(raw);
+			const norm = normalizeConvMessage(raw, assumeSelf);
 			if (!norm) continue;
+			if (isSingleIncremental && rec.messages.length > 0) {
+				const tailStart = Math.max(0, rec.messages.length - 4);
+				let dupEntry = null;
+				for (let t = rec.messages.length - 1; t >= tailStart; t--) {
+					const prev = rec.messages[t];
+					if (
+						prev.senderId === norm.senderId &&
+						prev.text === norm.text &&
+						prev.attSig === norm.attSig &&
+						(norm.id === 0 || prev.id === 0 || prev.id === norm.id) &&
+						Math.abs(norm.ingestedAt - (prev.ingestedAt || 0)) < 4500
+					) {
+						dupEntry = prev;
+						break;
+					}
+				}
+				if (dupEntry) {
+					if (dupEntry.id === 0 && norm.id > 0) {
+						rec.msgMap.delete(`seq_${dupEntry.seq}`);
+						dupEntry.id = norm.id;
+						rec.msgMap.set(`id_${dupEntry.id}`, dupEntry);
+						changed = true;
+					}
+					continue;
+				}
+			}
 			const key = norm.id > 0 ? `id_${norm.id}` : `seq_${norm.seq}`;
 			const existing = rec.msgMap.get(key);
 			if (existing) {
 				if (existing.text !== norm.text || Boolean(existing.attachment) !== Boolean(norm.attachment)) {
 					existing.text = norm.text;
 					existing.attachment = norm.attachment || existing.attachment;
+					existing.attSig = norm.attSig || existing.attSig;
 					changed = true;
 				}
 			} else {
@@ -2334,43 +2371,17 @@
 		if (Array.isArray(conv.messages) && conv.messages.length > 0) {
 			const firstId = parseInt(conv.messages[0]?.id, 10) || 0;
 			const lastId = parseInt(conv.messages[conv.messages.length - 1]?.id, 10) || 0;
+			if (firstId === 0 && lastId === 0 && rec.msgMap.size > 0) {
+				rec.msgMap.clear();
+				rec.messages = [];
+			}
 			const newestFirst = conv.messages.length > 1 && (firstId > lastId || (firstId === 0 && lastId === 0));
-			mergeMessagesIntoGuildConv(rec, conv.messages, newestFirst);
+			mergeMessagesIntoGuildConv(rec, conv.messages, newestFirst, false);
 		}
 
 		activeGuildConv = rec;
 		lastOpenedConvIsGuild = true;
 		return true;
-	}
-
-	function detectGuildThreadRate(rawTitle, isGold) {
-		const title = String(rawTitle || '').trim();
-		if (!title) return null;
-		let copperMult = null;
-		let goldMult = null;
-
-		const multRe = /(?:^|[^\d.,])([12][.,]\d{1,2})(?![.,]\d)\s*(?:x|\u00d7)?/gi;
-		let m;
-		while ((m = multRe.exec(title)) !== null) {
-			const val = parseFloat(m[1].replace(',', '.'));
-			if (Number.isNaN(val)) continue;
-			if (val >= 1.78 && val <= 2.05) copperMult = val;
-			else if (val >= 1.08 && val <= 1.75) goldMult = val;
-		}
-		if (copperMult === null && /(?:^|[^\d.,])2\s*(?:x|\u00d7)(?![\d])/i.test(title)) {
-			copperMult = 2.0;
-		}
-		const pctRe = /(?:^|[^\d.,])(\d{1,3}(?:[.,]\d{1,2})?)\s*%/g;
-		while ((m = pctRe.exec(title)) !== null) {
-			const pct = parseFloat(m[1].replace(',', '.'));
-			if (Number.isNaN(pct)) continue;
-			if (pct >= 78 && pct <= 105 && copperMult === null) copperMult = Math.round((1 + (pct / 100)) * 10000) / 10000;
-			else if (pct >= 8 && pct <= 75 && goldMult === null) goldMult = Math.round((1 + (pct / 100)) * 10000) / 10000;
-		}
-
-		const chosen = isGold ? goldMult : copperMult;
-		if (chosen === null) return null;
-		return { mult: chosen, pct: Math.round((chosen - 1) * 10000) / 100 };
 	}
 
 	function setupGuildChatTrackers() {
@@ -2401,23 +2412,29 @@
 			if (m === 'getMessages') {
 				const msgs = Array.isArray(resp) ? resp : resp?.messages;
 				if (!Array.isArray(msgs) || msgs.length === 0) return;
-				const cid = parseInt(reqArgs?.[0] ?? msgs[0]?.conversationId, 10) || activeGuildConv?.id || 0;
+				const cid = parseInt(reqArgs?.[0]?.conversationId ?? reqArgs?.[0] ?? msgs[0]?.conversationId, 10) || activeGuildConv?.id || 0;
 				const rec = cid ? recentGuildConvsById.get(cid) : null;
 				if (!rec) return;
 				const firstId = parseInt(msgs[0]?.id, 10) || 0;
 				const lastId = parseInt(msgs[msgs.length - 1]?.id, 10) || 0;
 				const newestFirst = msgs.length > 1 && (firstId > lastId || (firstId === 0 && lastId === 0));
-				if (mergeMessagesIntoGuildConv(rec, msgs, newestFirst) && $('#OwnPartBoxBody').length > 0) {
+				if (mergeMessagesIntoGuildConv(rec, msgs, newestFirst, false) && $('#OwnPartBoxBody').length > 0) {
 					scheduleActiveBoxRefresh(25);
 				}
 				return;
 			}
 			if (m === 'sendMessage') {
-				if (!resp || typeof resp !== 'object') return;
-				const cid = parseInt(resp.conversationId ?? reqArgs?.[0], 10) || (lastOpenedConvIsGuild ? activeGuildConv?.id : 0) || 0;
+				const reqCid = parseInt(reqArgs?.[0]?.conversationId ?? reqArgs?.[0], 10) || 0;
+				const cid = parseInt(resp?.conversationId ?? resp?.conversation_id, 10) || reqCid || (lastOpenedConvIsGuild ? activeGuildConv?.id : 0) || 0;
 				const rec = cid ? recentGuildConvsById.get(cid) : null;
 				if (!rec) return;
-				if (mergeMessagesIntoGuildConv(rec, [resp], false) && $('#OwnPartBoxBody').length > 0) {
+				const reqText = typeof reqArgs?.[1] === 'string'
+					? reqArgs[1]
+					: (typeof reqArgs?.[0]?.text === 'string' ? reqArgs[0].text : (typeof reqArgs?.[0] === 'string' ? reqArgs[0] : ''));
+				const msgObj = (resp && typeof resp === 'object' && !Array.isArray(resp) && (resp.text !== undefined || resp.attachment))
+					? resp
+					: (reqText ? { text: reqText } : null);
+				if (msgObj && mergeMessagesIntoGuildConv(rec, [msgObj], false, true) && $('#OwnPartBoxBody').length > 0) {
 					scheduleActiveBoxRefresh(20);
 				}
 				return;
@@ -2431,12 +2448,19 @@
 
 		if (typeof FH.proxy.addWsHandler === 'function') {
 			FH.proxy.addWsHandler('ConversationService', 'getNewMessage', (data) => {
-				const msg = data?.responseData || data;
+				const raw = data?.responseData ?? data;
+				if (!raw || typeof raw !== 'object') return;
+				const msg = Array.isArray(raw)
+					? (typeof raw[1] === 'object' ? raw[1] : raw[0])
+					: (raw.message && typeof raw.message === 'object' ? raw.message : raw);
 				if (!msg || typeof msg !== 'object') return;
-				const cid = parseInt(msg.conversationId, 10) || 0;
+				const arrCid = Array.isArray(raw) && typeof raw[0] === 'number' ? raw[0] : 0;
+				const cid = parseInt(msg.conversationId ?? msg.conversation_id ?? raw.conversationId ?? raw.conversation_id ?? arrCid, 10)
+					|| (lastOpenedConvIsGuild && activeGuildConv && activeGuildConv.closedAt === 0 ? activeGuildConv.id : 0)
+					|| 0;
 				const rec = cid ? recentGuildConvsById.get(cid) : null;
 				if (!rec) return;
-				if (mergeMessagesIntoGuildConv(rec, [msg], false) && $('#OwnPartBoxBody').length > 0) {
+				if (mergeMessagesIntoGuildConv(rec, [msg], false, false) && $('#OwnPartBoxBody').length > 0) {
 					scheduleActiveBoxRefresh(20);
 				}
 			});
@@ -2765,9 +2789,15 @@
 			if (liveHolderPid > 0) {
 				const tIdx = tokens.findIndex((t, idx) => !usedTokenIdx.has(idx) && t.playerId === liveHolderPid);
 				if (tIdx >= 0) usedTokenIdx.add(tIdx);
-				gbAssigned[targetPos] = { playerId: liveHolderPid, fulfilledLive: true };
+				gbAssigned[targetPos] = {
+					playerId: liveHolderPid,
+					playerName: tIdx >= 0 ? tokens[tIdx].playerName : '',
+					hasChatToken: tIdx >= 0,
+					fulfilledLive: true
+				};
 			}
 
+			let selfUsedInOtherBatchGb = false;
 			for (let k = 0; k < batchSize; k++) {
 				if (k === targetPos || gbAssigned[k]) continue;
 				if (didSelfAlreadyHoldInOtherBatchGb(ownerId, batch.items[k], p)) {
@@ -2775,6 +2805,7 @@
 					if (selfIdx >= 0) {
 						usedTokenIdx.add(selfIdx);
 						gbAssigned[k] = tokens[selfIdx];
+						selfUsedInOtherBatchGb = true;
 					}
 				}
 			}
@@ -2787,6 +2818,12 @@
 				}
 			}
 
+			let freeBatchSlots = 0;
+			for (let k = 0; k < batchSize; k++) {
+				if (!gbAssigned[k]?.direct) freeBatchSlots++;
+			}
+			const withinBatchCapacity = tokens.length <= freeBatchSlots;
+
 			for (let k = 0; k < batchSize; k++) {
 				if (gbAssigned[k]) continue;
 				const nextIdx = tokens.findIndex((_, idx) => !usedTokenIdx.has(idx));
@@ -2796,13 +2833,29 @@
 			}
 
 			const chosen = gbAssigned[targetPos];
-			if (chosen && !chosen.fulfilledLive && !chosen.direct && chosen.playerId > 0) {
-				outBySender.set(chosen.playerId, {
-					playerId: chosen.playerId,
-					playerName: chosen.playerName,
-					isSelf: chosen.playerId === myId,
-					place: p
-				});
+			if (chosen && !chosen.direct && chosen.playerId > 0) {
+				if (!chosen.fulfilledLive || (chosen.playerId === myId && chosen.hasChatToken)) {
+					outBySender.set(chosen.playerId, {
+						playerId: chosen.playerId,
+						playerName: chosen.playerName,
+						isSelf: chosen.playerId === myId,
+						place: p,
+						sharedBatchOk: withinBatchCapacity
+					});
+				}
+			}
+
+			if (liveHolderPid === 0 && !chosen?.direct && !selfUsedInOtherBatchGb) {
+				const anyUnusedOrElsewhereSelf = tokens.find(t => t.isSelf);
+				if (anyUnusedOrElsewhereSelf && !outBySender.has(myId)) {
+					outBySender.set(myId, {
+						playerId: myId,
+						playerName: anyUnusedOrElsewhereSelf.playerName,
+						isSelf: true,
+						place: p,
+						sharedBatchOk: withinBatchCapacity
+					});
+				}
 			}
 		}
 
@@ -2826,10 +2879,11 @@
 			.replace(/\b\d+(?:[.,]\d+)?\s*%/g, ' ');
 
 		let repeatCount = 1;
-		textWithoutRates = textWithoutRates.replace(/(?:^|[^\d.,])(\d{1,2})\s*(?:x|\u00d7)(?![.,\d])/gi, (full, numStr) => {
+		textWithoutRates = textWithoutRates.replace(/(?:^|[^\d.,])(\d{1,2})\s*(?:x|\u00d7|\*)(?![.,])/gi, (full, numStr) => {
+			const lead = (full[0] && !/\d/.test(full[0])) ? full[0] : '';
 			const n = parseInt(numStr, 10);
 			if (n >= 2 && n <= 15) repeatCount = Math.max(repeatCount, n);
-			return ' ';
+			return lead + ' ';
 		});
 
 		if (mode === 'offer' && /\b(vse(?:chno|chny)?|all|full|volne)\b/.test(textWithoutRates)) {
@@ -3114,6 +3168,36 @@
 	}
 
 
+	function detectGuildThreadRate(rawTitle, isGold) {
+		const title = String(rawTitle || '').trim();
+		if (!title) return null;
+		let copperMult = null;
+		let goldMult = null;
+
+		const multRe = /(?:^|[^\d.,])([12][.,]\d{1,2})(?![.,]\d)\s*(?:x|\u00d7)?/gi;
+		let m;
+		while ((m = multRe.exec(title)) !== null) {
+			const val = parseFloat(m[1].replace(',', '.'));
+			if (Number.isNaN(val)) continue;
+			if (val >= 1.78 && val <= 2.05) copperMult = val;
+			else if (val >= 1.08 && val <= 1.75) goldMult = val;
+		}
+		if (copperMult === null && /(?:^|[^\d.,])2\s*(?:x|\u00d7)(?![\d])/i.test(title)) {
+			copperMult = 2.0;
+		}
+		const pctRe = /(?:^|[^\d.,])(\d{1,3}(?:[.,]\d{1,2})?)\s*%/g;
+		while ((m = pctRe.exec(title)) !== null) {
+			const pct = parseFloat(m[1].replace(',', '.'));
+			if (Number.isNaN(pct)) continue;
+			if (pct >= 78 && pct <= 105 && copperMult === null) copperMult = Math.round((1 + (pct / 100)) * 10000) / 10000;
+			else if (pct >= 8 && pct <= 75 && goldMult === null) goldMult = Math.round((1 + (pct / 100)) * 10000) / 10000;
+		}
+
+		const chosen = isGold ? goldMult : copperMult;
+		if (chosen === null) return null;
+		return { mult: chosen, pct: Math.round((chosen - 1) * 10000) / 100 };
+	}
+
 	function findRelevantGuildConvForGb(ownerId, ownerName, entity, curLevel, slotsCount, liveState) {
 		if (!lastOpenedConvIsGuild || !activeGuildConv || !activeGuildConv.isGuild) return null;
 		const now = Date.now();
@@ -3159,6 +3243,11 @@
 	function resolveGuildChatDetails(ctx, occupiedByOther, myHeldSlot) {
 		const { ownerId, ownerName, entity, curLevel, isGold, slotsCount, extInvestors } = ctx;
 		const myId = parseInt(FH.Player?.ID, 10) || 0;
+		const myPlayerName = String(
+			FH.Player?.Name ||
+			(myId > 0 ? (playerMeta.get(myId)?.name || FH.Players?.Dict?.[myId]?.PlayerName) : '') ||
+			'Ty'
+		).trim() || 'Ty';
 
 		const heldPlaceByPid = new Map();
 		const holderByPlace = new Map();
@@ -3198,6 +3287,7 @@
 				threadTitle,
 				threadFullTitle,
 				threadRate,
+				myPlayerName,
 				matchedGb: false,
 				batchSize: 1,
 				batchPos: 1,
@@ -3216,6 +3306,7 @@
 				isOffered,
 				isUnoffered: Boolean(analysis.hasExplicitOffer && !isOffered),
 				isMine: false,
+				sharedBatchOk: false,
 				otherClaims: []
 			};
 		}
@@ -3227,6 +3318,7 @@
 			if (!slots[p]) continue;
 			if (claim.isSelf) {
 				slots[p].isMine = true;
+				if (claim.sharedBatchOk) slots[p].sharedBatchOk = true;
 				if (!myClaimedPlaces.includes(p)) myClaimedPlaces.push(p);
 			} else {
 				const heldPlace = heldPlaceByPid.get(claim.playerId);
@@ -3236,7 +3328,8 @@
 						playerId: claim.playerId,
 						playerName: claim.playerName || `Hr\u00e1\u010d #${claim.playerId}`,
 						place: p,
-						partialFp: partialByPid.get(claim.playerId) || 0
+						partialFp: partialByPid.get(claim.playerId) || 0,
+						sharedBatchOk: Boolean(claim.sharedBatchOk)
 					};
 					slots[p].otherClaims.push(entry);
 					pendingOtherList.push(entry);
@@ -3252,6 +3345,7 @@
 			threadTitle,
 			threadFullTitle,
 			threadRate,
+			myPlayerName,
 			matchedGb: true,
 			matchType: analysis.matchType,
 			batchSize: analysis.batchSize || 1,
@@ -3503,6 +3597,20 @@
 		if (boxMode === 'ally') {
 			const selfRankNow = selfContribution > 0 ? (extInvestors.findIndex(x => x.isSelf) + 1) : null;
 			saveAllySnapshot(ownerId, entity.id, entity.cityentity_id, curLevel, isGold, slotsCount, investedSum, totalFP, selfContribution, selfRankNow, selfHeldSec?.status === 'SECURED', otherInvestors);
+		} else if (boxMode === 'guild' && myHeldSlot !== null && selfContribution > 0 && ownerId && entity?.id) {
+			ensureInspectedLoaded();
+			knownSelfContribs[`${ownerId}_${entity.id}`] = {
+				ownerId,
+				entityId: parseInt(entity.id, 10) || 0,
+				cityEntityId: entity.cityentity_id || '',
+				buildingName: resolveBuildingName(entity.cityentity_id, ''),
+				level: curLevel,
+				selfFp: selfContribution,
+				selfPlace: myHeldSlot,
+				seenProgress: investedSum,
+				ts: Date.now()
+			};
+			saveKnownSelfContribs();
 		}
 
 		return { boxMode, rel, lockedLevel: false, ownerId, ownerName, isGold, goldCfg, copperCfg, targetMult: shownMult, tolMult, selfContribution, actualRemaining, guildChat, rows };
@@ -3744,7 +3852,8 @@
 				parts.push(`<span class="pm-chat-pill muted">V chatu</span>`);
 			}
 			if (Array.isArray(gc.myClaimedPlaces) && gc.myClaimedPlaces.length > 0) {
-				parts.push(`<span class="pm-chat-pill mine">\uD83C\uDFAF Ty: ${gc.myClaimedPlaces.map(p => 'P' + p).join(', ')}</span>`);
+				const myLbl = FH.HTML.escapeHtml(gc.myPlayerName || 'Ty');
+				parts.push(`<span class="pm-chat-pill mine">\uD83C\uDFAF ${myLbl}: ${gc.myClaimedPlaces.map(p => 'P' + p).join(', ')}</span>`);
 			}
 			if (Array.isArray(gc.pendingOtherList) && gc.pendingOtherList.length > 0) {
 				for (const item of gc.pendingOtherList.slice(0, 3)) {
@@ -3779,6 +3888,7 @@
 			return out.join('');
 		}
 
+		const myNameEsc = FH.HTML.escapeHtml(guildChat?.myPlayerName || FH.Player?.Name || 'Ty');
 		out.push(`<table class="foe-table pm-guild-table"><thead><tr><th>#</th><th class="text-center">N\u00e1hoz (${multStr}&times;)</th><th class="text-center">Z\u00e1klad</th><th class="text-center">Ji\u0161t\u011bn\u00ed</th></tr></thead><tbody>`);
 		for (const row of d.rows) {
 			const badgeHtml = formatGuildSecBadge(row.sec);
@@ -3789,17 +3899,24 @@
 			const otherNamesRaw = (chatSlot && chatSlot.otherClaims.length > 0)
 				? chatSlot.otherClaims.map(c => c.playerName).join(', ')
 				: '';
-			const chatNoteHtml = otherNames
-				? `<span class="pm-chat-note warn">\u26A0\uFE0F V chatu: ${otherNames}</span>`
-				: (chatSlot?.isMine
-					? (row.rowType === 'SELF_HELD' ? '' : `<span class="pm-chat-note mine">\uD83C\uDFAF Tvoje z chatu</span>`)
-					: (chatSlot?.isUnoffered ? `<span class="pm-chat-note unoffered">\uD83D\uDD12 Nevyps\u00e1no${guildChat.offerLabel ? ' (' + FH.HTML.escapeHtml(guildChat.offerLabel) + ')' : ''}</span>` : ''));
+			const mineTakesPriority = Boolean(chatSlot?.isMine && (!otherNames || chatSlot?.sharedBatchOk));
+			const hasHardOtherConflict = Boolean(otherNames && !mineTakesPriority);
+			let chatNoteHtml = '';
+			if (mineTakesPriority) {
+				const sharedNote = otherNames ? ` <small style="color:#cbd5e1;font-weight:600;">(v d\u00e1vce i ${otherNames})</small>` : '';
+				chatNoteHtml = `<span class="pm-chat-note mine">\uD83C\uDFAF V chatu: ${myNameEsc}${sharedNote}</span>`;
+			} else if (otherNames) {
+				const alsoMine = chatSlot?.isMine ? ` (i ${myNameEsc})` : '';
+				chatNoteHtml = `<span class="pm-chat-note warn">\u26A0\uFE0F V chatu: ${otherNames}${alsoMine}</span>`;
+			} else if (chatSlot?.isUnoffered) {
+				chatNoteHtml = `<span class="pm-chat-note unoffered">\uD83D\uDD12 Nevyps\u00e1no${guildChat.offerLabel ? ' (' + FH.HTML.escapeHtml(guildChat.offerLabel) + ')' : ''}</span>`;
+			}
 
 			if (row.rowType === 'SELF_HELD') {
-				out.push(`<tr class="bg-blue"><td class="pm-place-cell">\uD83D\uDCCD P${row.place}</td><td class="text-center"><b>Dr\u017e\u00ed\u0161 (${FH.HTML.Format(row.selfContribution)})</b></td><td class="text-center">${FH.HTML.Format(row.baseFp)}</td><td class="text-center">${badgeHtml}</td></tr>`);
+				out.push(`<tr class="bg-blue"><td class="pm-place-cell">\uD83D\uDCCD P${row.place}</td><td class="text-center"><b>Dr\u017e\u00ed\u0161 (${FH.HTML.Format(row.selfContribution)})</b>${chatNoteHtml}</td><td class="text-center">${FH.HTML.Format(row.baseFp)}</td><td class="text-center">${badgeHtml}</td></tr>`);
 			} else if (row.rowType === 'LOWER_FREE') {
 				const freeLbl = row.blockedClose ? 'nelze (1 BV)' : `voln\u00e1 (${FH.HTML.Format(row.effTarget)})`;
-				const trCls = otherNames ? 'text-grey pm-row-chat-taken' : (chatSlot?.isUnoffered ? 'text-grey pm-row-chat-unoffered' : 'text-grey');
+				const trCls = hasHardOtherConflict ? 'text-grey pm-row-chat-taken' : (chatSlot?.isUnoffered ? 'text-grey pm-row-chat-unoffered' : 'text-grey');
 				out.push(`<tr class="${trCls}"><td class="pm-place-cell">P${row.place}</td><td class="text-center"><small>${freeLbl}</small>${chatNoteHtml}</td><td class="text-center">${FH.HTML.Format(row.baseFp)}</td><td class="text-center">${badgeHtml}</td></tr>`);
 			} else if (row.rowType === 'BLOCKED_CLOSE') {
 				const trCls = chatSlot?.isUnoffered ? 'text-grey pm-row-chat-unoffered' : 'text-grey';
@@ -3807,10 +3924,10 @@
 			} else {
 				let rowCls = row.isSelfPartial ? 'bg-blue' : (row.sec.status === 'SECURED' ? 'bg-green' : '');
 				let btnExtraCls = '';
-				if (otherNames) {
+				if (hasHardOtherConflict) {
 					rowCls = 'pm-row-chat-taken';
 					btnExtraCls = ' chat-warn';
-				} else if (chatSlot?.isMine) {
+				} else if (mineTakesPriority) {
 					rowCls = row.isSelfPartial ? 'bg-blue pm-row-chat-mine' : 'pm-row-chat-mine';
 				} else if (chatSlot?.isUnoffered) {
 					rowCls = (rowCls ? rowCls + ' ' : '') + 'pm-row-chat-unoffered';
@@ -3823,7 +3940,7 @@
 				let tTip = row.reduced
 					? `P\u0159ehozen\u00e1 VB: kr\u00e1ceno z ${FH.HTML.Format(row.fullTarget)} na poji\u0161t\u011bn\u00fdch ${FH.HTML.Format(row.effTarget)} BV (nech\u00e1v\u00e1 m\u00edsto pro ni\u017e\u0161\u00ed pozice a min. 1 BV v budov\u011b)`
 					: `Kliknut\u00edm zkop\u00edruje\u0161 / vlo\u017e\u00ed\u0161 n\u00e1hoz (${FH.HTML.Format(row.topUp)} BV)`;
-				if (otherNamesRaw) {
+				if (hasHardOtherConflict && otherNamesRaw) {
 					tTip = `POZOR: Pozici P${row.place} si v cechovn\u00edm chatu u\u017e zapsal ${FH.HTML.escapeHtml(otherNamesRaw)}! (${tTip})`;
 				} else if (chatSlot?.isUnoffered) {
 					tTip = `POZOR: Majitel v chatu vypsal jen ${FH.HTML.escapeHtml(guildChat.offerLabel || 'jin\u00e9 pozice')} \u2014 P${row.place} nebyla vyps\u00e1na! (${tTip})`;

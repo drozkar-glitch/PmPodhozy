@@ -17,10 +17,11 @@
 			.replace(/\b\d+(?:[.,]\d+)?\s*%/g, ' ');
 
 		let repeatCount = 1;
-		textWithoutRates = textWithoutRates.replace(/(?:^|[^\d.,])(\d{1,2})\s*(?:x|\u00d7)(?![.,\d])/gi, (full, numStr) => {
+		textWithoutRates = textWithoutRates.replace(/(?:^|[^\d.,])(\d{1,2})\s*(?:x|\u00d7|\*)(?![.,])/gi, (full, numStr) => {
+			const lead = (full[0] && !/\d/.test(full[0])) ? full[0] : '';
 			const n = parseInt(numStr, 10);
 			if (n >= 2 && n <= 15) repeatCount = Math.max(repeatCount, n);
-			return ' ';
+			return lead + ' ';
 		});
 
 		if (mode === 'offer' && /\b(vse(?:chno|chny)?|all|full|volne)\b/.test(textWithoutRates)) {

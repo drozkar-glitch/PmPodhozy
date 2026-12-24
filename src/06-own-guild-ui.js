@@ -79,7 +79,8 @@
 				parts.push(`<span class="pm-chat-pill muted">V chatu</span>`);
 			}
 			if (Array.isArray(gc.myClaimedPlaces) && gc.myClaimedPlaces.length > 0) {
-				parts.push(`<span class="pm-chat-pill mine">\uD83C\uDFAF Ty: ${gc.myClaimedPlaces.map(p => 'P' + p).join(', ')}</span>`);
+				const myLbl = FH.HTML.escapeHtml(gc.myPlayerName || 'Ty');
+				parts.push(`<span class="pm-chat-pill mine">\uD83C\uDFAF ${myLbl}: ${gc.myClaimedPlaces.map(p => 'P' + p).join(', ')}</span>`);
 			}
 			if (Array.isArray(gc.pendingOtherList) && gc.pendingOtherList.length > 0) {
 				for (const item of gc.pendingOtherList.slice(0, 3)) {
@@ -114,6 +115,7 @@
 			return out.join('');
 		}
 
+		const myNameEsc = FH.HTML.escapeHtml(guildChat?.myPlayerName || FH.Player?.Name || 'Ty');
 		out.push(`<table class="foe-table pm-guild-table"><thead><tr><th>#</th><th class="text-center">N\u00e1hoz (${multStr}&times;)</th><th class="text-center">Z\u00e1klad</th><th class="text-center">Ji\u0161t\u011bn\u00ed</th></tr></thead><tbody>`);
 		for (const row of d.rows) {
 			const badgeHtml = formatGuildSecBadge(row.sec);
@@ -124,17 +126,24 @@
 			const otherNamesRaw = (chatSlot && chatSlot.otherClaims.length > 0)
 				? chatSlot.otherClaims.map(c => c.playerName).join(', ')
 				: '';
-			const chatNoteHtml = otherNames
-				? `<span class="pm-chat-note warn">\u26A0\uFE0F V chatu: ${otherNames}</span>`
-				: (chatSlot?.isMine
-					? (row.rowType === 'SELF_HELD' ? '' : `<span class="pm-chat-note mine">\uD83C\uDFAF Tvoje z chatu</span>`)
-					: (chatSlot?.isUnoffered ? `<span class="pm-chat-note unoffered">\uD83D\uDD12 Nevyps\u00e1no${guildChat.offerLabel ? ' (' + FH.HTML.escapeHtml(guildChat.offerLabel) + ')' : ''}</span>` : ''));
+			const mineTakesPriority = Boolean(chatSlot?.isMine && (!otherNames || chatSlot?.sharedBatchOk));
+			const hasHardOtherConflict = Boolean(otherNames && !mineTakesPriority);
+			let chatNoteHtml = '';
+			if (mineTakesPriority) {
+				const sharedNote = otherNames ? ` <small style="color:#cbd5e1;font-weight:600;">(v d\u00e1vce i ${otherNames})</small>` : '';
+				chatNoteHtml = `<span class="pm-chat-note mine">\uD83C\uDFAF V chatu: ${myNameEsc}${sharedNote}</span>`;
+			} else if (otherNames) {
+				const alsoMine = chatSlot?.isMine ? ` (i ${myNameEsc})` : '';
+				chatNoteHtml = `<span class="pm-chat-note warn">\u26A0\uFE0F V chatu: ${otherNames}${alsoMine}</span>`;
+			} else if (chatSlot?.isUnoffered) {
+				chatNoteHtml = `<span class="pm-chat-note unoffered">\uD83D\uDD12 Nevyps\u00e1no${guildChat.offerLabel ? ' (' + FH.HTML.escapeHtml(guildChat.offerLabel) + ')' : ''}</span>`;
+			}
 
 			if (row.rowType === 'SELF_HELD') {
-				out.push(`<tr class="bg-blue"><td class="pm-place-cell">\uD83D\uDCCD P${row.place}</td><td class="text-center"><b>Dr\u017e\u00ed\u0161 (${FH.HTML.Format(row.selfContribution)})</b></td><td class="text-center">${FH.HTML.Format(row.baseFp)}</td><td class="text-center">${badgeHtml}</td></tr>`);
+				out.push(`<tr class="bg-blue"><td class="pm-place-cell">\uD83D\uDCCD P${row.place}</td><td class="text-center"><b>Dr\u017e\u00ed\u0161 (${FH.HTML.Format(row.selfContribution)})</b>${chatNoteHtml}</td><td class="text-center">${FH.HTML.Format(row.baseFp)}</td><td class="text-center">${badgeHtml}</td></tr>`);
 			} else if (row.rowType === 'LOWER_FREE') {
 				const freeLbl = row.blockedClose ? 'nelze (1 BV)' : `voln\u00e1 (${FH.HTML.Format(row.effTarget)})`;
-				const trCls = otherNames ? 'text-grey pm-row-chat-taken' : (chatSlot?.isUnoffered ? 'text-grey pm-row-chat-unoffered' : 'text-grey');
+				const trCls = hasHardOtherConflict ? 'text-grey pm-row-chat-taken' : (chatSlot?.isUnoffered ? 'text-grey pm-row-chat-unoffered' : 'text-grey');
 				out.push(`<tr class="${trCls}"><td class="pm-place-cell">P${row.place}</td><td class="text-center"><small>${freeLbl}</small>${chatNoteHtml}</td><td class="text-center">${FH.HTML.Format(row.baseFp)}</td><td class="text-center">${badgeHtml}</td></tr>`);
 			} else if (row.rowType === 'BLOCKED_CLOSE') {
 				const trCls = chatSlot?.isUnoffered ? 'text-grey pm-row-chat-unoffered' : 'text-grey';
@@ -142,10 +151,10 @@
 			} else {
 				let rowCls = row.isSelfPartial ? 'bg-blue' : (row.sec.status === 'SECURED' ? 'bg-green' : '');
 				let btnExtraCls = '';
-				if (otherNames) {
+				if (hasHardOtherConflict) {
 					rowCls = 'pm-row-chat-taken';
 					btnExtraCls = ' chat-warn';
-				} else if (chatSlot?.isMine) {
+				} else if (mineTakesPriority) {
 					rowCls = row.isSelfPartial ? 'bg-blue pm-row-chat-mine' : 'pm-row-chat-mine';
 				} else if (chatSlot?.isUnoffered) {
 					rowCls = (rowCls ? rowCls + ' ' : '') + 'pm-row-chat-unoffered';
@@ -158,7 +167,7 @@
 				let tTip = row.reduced
 					? `P\u0159ehozen\u00e1 VB: kr\u00e1ceno z ${FH.HTML.Format(row.fullTarget)} na poji\u0161t\u011bn\u00fdch ${FH.HTML.Format(row.effTarget)} BV (nech\u00e1v\u00e1 m\u00edsto pro ni\u017e\u0161\u00ed pozice a min. 1 BV v budov\u011b)`
 					: `Kliknut\u00edm zkop\u00edruje\u0161 / vlo\u017e\u00ed\u0161 n\u00e1hoz (${FH.HTML.Format(row.topUp)} BV)`;
-				if (otherNamesRaw) {
+				if (hasHardOtherConflict && otherNamesRaw) {
 					tTip = `POZOR: Pozici P${row.place} si v cechovn\u00edm chatu u\u017e zapsal ${FH.HTML.escapeHtml(otherNamesRaw)}! (${tTip})`;
 				} else if (chatSlot?.isUnoffered) {
 					tTip = `POZOR: Majitel v chatu vypsal jen ${FH.HTML.escapeHtml(guildChat.offerLabel || 'jin\u00e9 pozice')} \u2014 P${row.place} nebyla vyps\u00e1na! (${tTip})`;

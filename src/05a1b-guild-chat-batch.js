@@ -322,9 +322,15 @@
 			if (liveHolderPid > 0) {
 				const tIdx = tokens.findIndex((t, idx) => !usedTokenIdx.has(idx) && t.playerId === liveHolderPid);
 				if (tIdx >= 0) usedTokenIdx.add(tIdx);
-				gbAssigned[targetPos] = { playerId: liveHolderPid, fulfilledLive: true };
+				gbAssigned[targetPos] = {
+					playerId: liveHolderPid,
+					playerName: tIdx >= 0 ? tokens[tIdx].playerName : '',
+					hasChatToken: tIdx >= 0,
+					fulfilledLive: true
+				};
 			}
 
+			let selfUsedInOtherBatchGb = false;
 			for (let k = 0; k < batchSize; k++) {
 				if (k === targetPos || gbAssigned[k]) continue;
 				if (didSelfAlreadyHoldInOtherBatchGb(ownerId, batch.items[k], p)) {
@@ -332,6 +338,7 @@
 					if (selfIdx >= 0) {
 						usedTokenIdx.add(selfIdx);
 						gbAssigned[k] = tokens[selfIdx];
+						selfUsedInOtherBatchGb = true;
 					}
 				}
 			}
@@ -344,6 +351,12 @@
 				}
 			}
 
+			let freeBatchSlots = 0;
+			for (let k = 0; k < batchSize; k++) {
+				if (!gbAssigned[k]?.direct) freeBatchSlots++;
+			}
+			const withinBatchCapacity = tokens.length <= freeBatchSlots;
+
 			for (let k = 0; k < batchSize; k++) {
 				if (gbAssigned[k]) continue;
 				const nextIdx = tokens.findIndex((_, idx) => !usedTokenIdx.has(idx));
@@ -353,13 +366,29 @@
 			}
 
 			const chosen = gbAssigned[targetPos];
-			if (chosen && !chosen.fulfilledLive && !chosen.direct && chosen.playerId > 0) {
-				outBySender.set(chosen.playerId, {
-					playerId: chosen.playerId,
-					playerName: chosen.playerName,
-					isSelf: chosen.playerId === myId,
-					place: p
-				});
+			if (chosen && !chosen.direct && chosen.playerId > 0) {
+				if (!chosen.fulfilledLive || (chosen.playerId === myId && chosen.hasChatToken)) {
+					outBySender.set(chosen.playerId, {
+						playerId: chosen.playerId,
+						playerName: chosen.playerName,
+						isSelf: chosen.playerId === myId,
+						place: p,
+						sharedBatchOk: withinBatchCapacity
+					});
+				}
+			}
+
+			if (liveHolderPid === 0 && !chosen?.direct && !selfUsedInOtherBatchGb) {
+				const anyUnusedOrElsewhereSelf = tokens.find(t => t.isSelf);
+				if (anyUnusedOrElsewhereSelf && !outBySender.has(myId)) {
+					outBySender.set(myId, {
+						playerId: myId,
+						playerName: anyUnusedOrElsewhereSelf.playerName,
+						isSelf: true,
+						place: p,
+						sharedBatchOk: withinBatchCapacity
+					});
+				}
 			}
 		}
 

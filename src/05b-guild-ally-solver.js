@@ -239,6 +239,20 @@
 		if (boxMode === 'ally') {
 			const selfRankNow = selfContribution > 0 ? (extInvestors.findIndex(x => x.isSelf) + 1) : null;
 			saveAllySnapshot(ownerId, entity.id, entity.cityentity_id, curLevel, isGold, slotsCount, investedSum, totalFP, selfContribution, selfRankNow, selfHeldSec?.status === 'SECURED', otherInvestors);
+		} else if (boxMode === 'guild' && myHeldSlot !== null && selfContribution > 0 && ownerId && entity?.id) {
+			ensureInspectedLoaded();
+			knownSelfContribs[`${ownerId}_${entity.id}`] = {
+				ownerId,
+				entityId: parseInt(entity.id, 10) || 0,
+				cityEntityId: entity.cityentity_id || '',
+				buildingName: resolveBuildingName(entity.cityentity_id, ''),
+				level: curLevel,
+				selfFp: selfContribution,
+				selfPlace: myHeldSlot,
+				seenProgress: investedSum,
+				ts: Date.now()
+			};
+			saveKnownSelfContribs();
 		}
 
 		return { boxMode, rel, lockedLevel: false, ownerId, ownerName, isGold, goldCfg, copperCfg, targetMult: shownMult, tolMult, selfContribution, actualRemaining, guildChat, rows };

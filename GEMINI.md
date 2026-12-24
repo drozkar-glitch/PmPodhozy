@@ -87,6 +87,11 @@ Zásuvný modul pro **Forge Hammer** (Forge of Empires) pro výpočet 100% jist�
 ## 5. Deník změn a náměty do budoucna (TODO)
 
 ### Poslední stav (2026-12-24)
+- **Zobrazení vlastního jména u pozice v dávce i po nahození a podpora `2x1` bez mezery (`src/05a-guild-chat-state.js`, `src/05a1b-guild-chat-batch.js`, `src/05a2-guild-chat-parser.js`, `src/05a3-guild-chat-resolver.js`, `src/05b-guild-ally-solver.js`, `src/06-own-guild-ui.js`):**
+  - Opraveno čtení násobků bez mezery za `x` (`2x1`, `2x2`, `2xp1`, `2*1`, `6x1`, `6x1-4`, `2xvše`) a deduplikace čerstvě odeslané zprávy (`ConversationService.sendMessage` + `getNewMessage` bez číselného `id`).
+  - V horní liště chatu i přímo v řádku pozice se nyní vypisuje skutečné jméno hráče (`🎯 StrongBow: P1`, `🎯 V chatu: StrongBow`) a zůstává viditelné i po vložení bodů (`Držíš`).
+  - Při více jednotlivých zápisech (`1`, `1`) pod dávkou více budov se vlastní nevyčerpaný zápis zobrazuje na každé dosud volné budově dávky (bez schování za dřívější zápis hráče, který začal nahazovat od spodní budovy `2/2`) a okamžitě po nahození 1. budovy se uloží do `knownSelfContribs`, aby se nepřenášel na 2. budovu.
+  - Všech 13 modulů `src/*.js` (každý pod 445 řádky) i spojený `pm-podhozy.js` (4 184 řádků) ověřeny přes `node --check` a 42 simulačních testů na Node 24.
 - **Podpora dávkového vkládání více VB najednou (2 až 12 budov pod sebou) v cechovních vláknech (`src/05a1b-guild-chat-batch.js`, `src/05a2-guild-chat-parser.js`, `src/05a3-guild-chat-resolver.js`):**
   - Sousední přílohy VB od téhož majitele se spojují do jedné dávky (`📦 Dávka 1/2` … `📦 Dávka 6/6` v `.pm-guild-chat-bar`), takže nabídka majitele napsaná pod poslední budovou (např. `2x vše`, `6x 1-4`, `vše`, `1-5`) platí pro všechny budovy v dávce a není odříznuta následující přílohou.
   - Bezpečné odfiltrování celých násobků počtu budov (`2x`, `3x`, `6x`, `2×`) od čísel pozic, podpora hromadných zápisů (`2x 1`, `6x 1`, `všude 1`, `oboje 2`), zápisů podle českých názvů a zkratek budov (`ck 1, lo 2`, `ao`, `cdm`, `ta`, `hh`, `arc`, `diovka`, `alca` aj.), pořadových seznamů i postupných jednotlivých zápisů více hráčů (`1`, `1`…) s párováním proti skutečně drženým/uloženým pozicím v budovách dávky.
