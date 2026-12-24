@@ -59,6 +59,7 @@
 			if (h && !h.isSelf) { occupiedByOther[p] = h; usedOtherOrders.add(h.orderPos); }
 			else occupiedByOther[p] = null;
 		}
+		const guildChat = boxMode === 'guild' ? resolveGuildChatDetails(ctx, occupiedByOther) : null;
 		const strayOthers = otherInvestors.filter(inv => !usedOtherOrders.has(inv.orderPos));
 		const maxStrayFp = strayOthers.length > 0 ? strayOthers[0].fp : 0;
 
@@ -221,7 +222,7 @@
 			saveAllySnapshot(ownerId, entity.id, entity.cityentity_id, curLevel, isGold, slotsCount, investedSum, totalFP, selfContribution, selfRankNow, selfHeldSec?.status === 'SECURED', otherInvestors);
 		}
 
-		return { boxMode, rel, lockedLevel: false, ownerId, ownerName, isGold, goldCfg, copperCfg, targetMult: shownMult, tolMult, selfContribution, actualRemaining, rows };
+		return { boxMode, rel, lockedLevel: false, ownerId, ownerName, isGold, goldCfg, copperCfg, targetMult: shownMult, tolMult, selfContribution, actualRemaining, guildChat, rows };
 	}
 
 	function computeOwnOrGuildData() {
@@ -315,6 +316,9 @@
 
 		const gbKey = `${entity.id}_${curLevel}`;
 		const tableSlots = useTable ? readOwnPartTableSlots(gbKey, slotsCount, baseRewardsByPlace, fallbackMult) : null;
+		const guildThreadRate = (boxMode === 'guild' && useTable && manualTableOverrideGbKey !== gbKey)
+			? peekGuildThreadRateForGb(ownerId, ownerName, entity, curLevel, isGold, slotsCount)
+			: null;
 		const activeSlots = [];
 		const targetFp = {};
 		const minAcceptFp = {};
@@ -345,8 +349,9 @@
 				let extra = 0;
 				let tolPct;
 				if (tableSlots && tableSlots[p]) {
-					const tPct = tableSlots[p].pct;
-					extra = tableSlots[p].extraFp || 0;
+					const useThreadPct = Boolean(guildThreadRate && typeof guildThreadRate.pct === 'number');
+					const tPct = useThreadPct ? guildThreadRate.pct : tableSlots[p].pct;
+					extra = useThreadPct ? 0 : (tableSlots[p].extraFp || 0);
 					myPct = Math.max(tPct, myPersonalPct);
 					tolPct = isGold ? (tPct >= 49 ? tPct : Math.min(defaultGoldTol, tPct)) : Math.min(defaultCopperTol, tPct);
 				} else {

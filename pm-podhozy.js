@@ -38,6 +38,7 @@
 	let showOutOfRangeOpen = false;
 	let ownTablePctCache = {};
 	let ownTableSyncTimer = null;
+	let manualTableOverrideGbKey = '';
 	let overviewFilterTimer = null;
 
 	let sharedAudioCtx = null;
@@ -145,6 +146,22 @@
 			#pm-guild-box .pm-sec-badge.unsafe { background: rgba(239, 68, 68, 0.22); border: 1px solid rgba(248, 113, 113, 0.65); color: #fca5a5; }
 			#pm-guild-box .pm-sec-badge.blocked { background: rgba(220, 38, 38, 0.3); border: 1px solid #f87171; color: #fecaca; }
 			#pm-guild-box .pm-sec-badge.level { background: rgba(245, 158, 11, 0.25); border: 1px solid rgba(251, 191, 36, 0.7); color: #fde68a; }
+			#pm-guild-box .pm-guild-chat-bar { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; padding: 4px 8px; background: rgba(15, 23, 42, 0.78); border-top: 1px solid rgba(56, 189, 248, 0.22); border-bottom: 1px solid rgba(56, 189, 248, 0.22); font-size: 12px; color: #e2e8f0; }
+			#pm-guild-box .pm-chat-thread { font-weight: 700; color: #bae6fd; }
+			#pm-guild-box .pm-chat-pill { display: inline-block; padding: 1px 6px; border-radius: 4px; font-size: 11.5px; font-weight: 700; white-space: nowrap; }
+			#pm-guild-box .pm-chat-pill.offer { background: rgba(56, 189, 248, 0.18); border: 1px solid rgba(56, 189, 248, 0.48); color: #e0f2fe; }
+			#pm-guild-box .pm-chat-pill.mine { background: rgba(16, 185, 129, 0.24); border: 1px solid #34d399; color: #d1fae5; }
+			#pm-guild-box .pm-chat-pill.warn { background: rgba(245, 158, 11, 0.26); border: 1px solid #fbbf24; color: #fef08a; }
+			#pm-guild-box .pm-chat-pill.muted { background: rgba(148, 163, 184, 0.14); border: 1px solid rgba(148, 163, 184, 0.32); color: #cbd5e1; }
+			#pm-guild-box tr.pm-row-chat-mine { background: rgba(16, 185, 129, 0.18) !important; }
+			#pm-guild-box tr.pm-row-chat-taken { background: rgba(245, 158, 11, 0.16) !important; }
+			#pm-guild-box tr.pm-row-chat-unoffered { opacity: 0.62; }
+			#pm-guild-box .pm-guild-copy.chat-warn { background: rgba(245, 158, 11, 0.24); border-color: #f59e0b; color: #fde68a; }
+			#pm-guild-box .pm-guild-copy.chat-unoffered { background: rgba(100, 116, 139, 0.2); border-color: rgba(148, 163, 184, 0.45); color: #cbd5e1; }
+			#pm-guild-box .pm-chat-note { display: block; font-size: 11.5px; font-weight: 700; margin-top: 2px; line-height: 1.2; }
+			#pm-guild-box .pm-chat-note.mine { color: #6ee7b7; }
+			#pm-guild-box .pm-chat-note.warn { color: #fcd34d; }
+			#pm-guild-box .pm-chat-note.unoffered { color: #94a3b8; }
 		`;
 		(document.head || document.documentElement).appendChild(style);
 	}
@@ -508,6 +525,7 @@
 		loadSavedSocialCache();
 		ensureInspectedLoaded();
 		syncAllFromFHDict();
+		setupGuildChatTrackers();
 
 		window.addEventListener('forgehammer#StartUpDone', () => { syncAllFromFHDict(); }, { once: true, passive: true });
 		FH.proxy.addHandler('GuildBattlegroundService', 'getBattleground', closeOverviewWindowIfOpen);
@@ -600,7 +618,7 @@
 			if (Array.isArray(rankings)) {
 				for (const r of rankings) { if (r && r.player) recordPlayerObj(r.player, null, 'ranking'); }
 			}
-			if (m === 'getConstruction' || m === 'contributeForgePoints') {
+			if (m === 'getConstruction' || m === 'contributeForgePoints' || m === 'getConstructionRanking') {
 				const reqArgs = extractMatchingRequestData(postData, m);
 				const reqEntityId = parseInt(reqArgs?.[0], 10) || 0;
 				const reqOwnerId = parseInt(reqArgs?.[1], 10) || 0;
@@ -2007,6 +2025,651 @@
 	}
 
 
+	const MAX_GUILD_CHAT_MESSAGES = 120;
+	const MAX_RECENT_GUILD_CONVS = 8;
+	const GUILD_THREAD_RATE_FALLBACK_MS = 25000;
+	const GUILD_THREAD_MATCH_MAX_AGE_MS = 10 * 60 * 1000;
+
+	const guildConvMetaById = new Map();
+	const recentGuildConvsById = new Map();
+	let activeGuildConv = null;
+	let lastOpenedConvIsGuild = false;
+	let guildChatMsgSeq = 0;
+
+	function normChatMatchText(str) {
+		return String(str || '')
+			.normalize('NFD')
+			.replace(/[\u0300-\u036f]/g, '')
+			.toLowerCase()
+			.replace(/\s+/g, ' ')
+			.trim();
+	}
+
+	function cleanGuildThreadTitle(rawTitle) {
+		const cleaned = String(rawTitle || '').replace(/\s+/g, ' ').trim();
+		if (!cleaned) return 'Cechovn\u00ed vl\u00e1kno';
+		const chars = Array.from(cleaned);
+		return chars.length > 30 ? (chars.slice(0, 29).join('').trim() + '\u2026') : cleaned;
+	}
+
+	function formatPlacesCompact(placesInput) {
+		const arr = Array.from(new Set(Array.from(placesInput || []).map(n => parseInt(n, 10)).filter(n => n >= 1 && n <= 9))).sort((a, b) => a - b);
+		if (arr.length === 0) return '';
+		if (arr.length === 1) return `P${arr[0]}`;
+		const parts = [];
+		let start = arr[0];
+		let prev = arr[0];
+		for (let i = 1; i <= arr.length; i++) {
+			const cur = arr[i];
+			if (cur === prev + 1) {
+				prev = cur;
+				continue;
+			}
+			parts.push(start === prev ? `${start}` : (prev === start + 1 ? `${start}, ${prev}` : `${start}\u2013${prev}`));
+			start = cur;
+			prev = cur;
+		}
+		return parts.join(', ');
+	}
+
+	function seedGuildConvHeadersFromFH() {
+		const sources = [];
+		if (Array.isArray(FH.Main?.Conversations) && FH.Main.Conversations.length > 0) {
+			sources.push(FH.Main.Conversations);
+		}
+		try {
+			const raw = FH.Storage.getItem('ConversationsHeaders');
+			if (raw) {
+				const parsed = JSON.parse(raw);
+				if (Array.isArray(parsed)) sources.push(parsed);
+			}
+		} catch (_) {}
+
+		for (const list of sources) {
+			for (const item of list) {
+				if (!item || typeof item !== 'object' || item.id === '__lastCleanup') continue;
+				const cid = parseInt(item.id, 10);
+				if (!cid || Number.isNaN(cid)) continue;
+				const catType = String(item.type || '').trim().toLowerCase();
+				const title = String(item.title || '').trim();
+				const prev = guildConvMetaById.get(cid);
+				guildConvMetaById.set(cid, {
+					type: catType || prev?.type || '',
+					title: title || prev?.title || ''
+				});
+			}
+		}
+	}
+
+	function recordConvCategoryPayload(catObj) {
+		if (!catObj || typeof catObj !== 'object') return;
+		const catType = String(catObj.type || '').trim().toLowerCase();
+		if (!catType || !Array.isArray(catObj.teasers)) return;
+		for (const t of catObj.teasers) {
+			const cid = parseInt(t?.id, 10);
+			if (!cid || Number.isNaN(cid)) continue;
+			const title = String(t?.title || '').trim();
+			guildConvMetaById.set(cid, { type: catType, title });
+			if (catType !== 'guild') {
+				recentGuildConvsById.delete(cid);
+				if (activeGuildConv && activeGuildConv.id === cid) {
+					activeGuildConv = null;
+					lastOpenedConvIsGuild = false;
+				}
+			} else if (recentGuildConvsById.has(cid) && title) {
+				recentGuildConvsById.get(cid).title = title;
+			}
+		}
+	}
+
+	function isConfirmedGuildConversation(conv) {
+		if (!conv || typeof conv !== 'object') return false;
+		const cid = parseInt(conv.id, 10);
+		if (!cid || Number.isNaN(cid)) return false;
+		if (Array.isArray(conv.adminIds) && conv.adminIds.length === 0) return false;
+		if (conv.isDirect === true || conv.isPrivate === true) return false;
+
+		seedGuildConvHeadersFromFH();
+		const meta = guildConvMetaById.get(cid);
+		if (meta?.type === 'social' || meta?.type === 'official' || meta?.type === 'private') return false;
+		if (meta?.type === 'guild') return true;
+
+		const rawType = conv.type ?? conv.category;
+		if (typeof rawType === 'string') {
+			const low = rawType.trim().toLowerCase();
+			if (low === 'guild' || low === 'clan') return true;
+			if (low === 'social' || low === 'official' || low === 'private' || low === 'direct') return false;
+		} else if (typeof rawType === 'number') {
+			if (rawType === 3 || rawType === 7) return true;
+			if (rawType === 1 || rawType === 2) return false;
+		}
+		return false;
+	}
+
+	function normalizeConvMessage(m) {
+		if (!m || typeof m !== 'object') return null;
+		const msgId = parseInt(m.id ?? m.messageId, 10);
+		const senderObj = (m.sender && typeof m.sender === 'object') ? m.sender : ((m.player && typeof m.player === 'object') ? m.player : null);
+		const senderId = parseInt(senderObj?.player_id ?? senderObj?.id, 10) || 0;
+		const senderName = String(senderObj?.name || '').trim();
+		if (senderId > 0 && senderName && !playerMeta.has(senderId)) {
+			playerMeta.set(senderId, { name: senderName, isSelf: senderId === parseInt(FH.Player?.ID, 10), isNeighbor: false, isFriend: false, isGuildMember: undefined, clanId: null, clanName: '' });
+		}
+		const text = String(m.text ?? '').trim();
+		const attachment = (m.attachment && typeof m.attachment === 'object') ? m.attachment : null;
+		if (!text && !attachment) return null;
+		return {
+			id: (!Number.isNaN(msgId) && msgId > 0) ? msgId : 0,
+			seq: ++guildChatMsgSeq,
+			senderId,
+			senderName: senderName || (senderId > 0 ? (playerMeta.get(senderId)?.name || FH.Players?.Dict?.[senderId]?.PlayerName || `Hr\u00e1\u010d #${senderId}`) : ''),
+			text,
+			attachment
+		};
+	}
+
+	function mergeMessagesIntoGuildConv(rec, rawMsgs, reverseUntaggedBatch) {
+		if (!rec || !Array.isArray(rawMsgs) || rawMsgs.length === 0) return false;
+		const list = reverseUntaggedBatch ? rawMsgs.slice().reverse() : rawMsgs;
+		let changed = false;
+
+		for (const raw of list) {
+			const norm = normalizeConvMessage(raw);
+			if (!norm) continue;
+			const key = norm.id > 0 ? `id_${norm.id}` : `seq_${norm.seq}`;
+			const existing = rec.msgMap.get(key);
+			if (existing) {
+				if (existing.text !== norm.text || Boolean(existing.attachment) !== Boolean(norm.attachment)) {
+					existing.text = norm.text;
+					existing.attachment = norm.attachment || existing.attachment;
+					changed = true;
+				}
+			} else {
+				rec.msgMap.set(key, norm);
+				changed = true;
+			}
+		}
+
+		if (!changed) return false;
+		const all = Array.from(rec.msgMap.values());
+		all.sort((a, b) => (a.id > 0 && b.id > 0 && a.id !== b.id) ? (a.id - b.id) : (a.seq - b.seq));
+		if (all.length > MAX_GUILD_CHAT_MESSAGES) {
+			const trimmed = all.slice(all.length - MAX_GUILD_CHAT_MESSAGES);
+			rec.msgMap.clear();
+			for (const item of trimmed) {
+				rec.msgMap.set(item.id > 0 ? `id_${item.id}` : `seq_${item.seq}`, item);
+			}
+			rec.messages = trimmed;
+		} else {
+			rec.messages = all;
+		}
+		rec.updatedAt = Date.now();
+		return true;
+	}
+
+	function ingestConversationOpen(conv) {
+		if (!isConfirmedGuildConversation(conv)) {
+			lastOpenedConvIsGuild = false;
+			activeGuildConv = null;
+			return false;
+		}
+		const cid = parseInt(conv.id, 10);
+		const metaTitle = guildConvMetaById.get(cid)?.title || '';
+		const title = String(conv.title || metaTitle || '').trim();
+		guildConvMetaById.set(cid, { type: 'guild', title });
+
+		let rec = recentGuildConvsById.get(cid);
+		if (!rec) {
+			rec = { id: cid, isGuild: true, title, msgMap: new Map(), messages: [], openedAt: Date.now(), closedAt: 0, updatedAt: Date.now() };
+		} else {
+			if (title) rec.title = title;
+			rec.openedAt = Date.now();
+			rec.closedAt = 0;
+			rec.updatedAt = Date.now();
+			recentGuildConvsById.delete(cid);
+		}
+		recentGuildConvsById.set(cid, rec);
+		while (recentGuildConvsById.size > MAX_RECENT_GUILD_CONVS) {
+			const oldestKey = recentGuildConvsById.keys().next().value;
+			recentGuildConvsById.delete(oldestKey);
+		}
+
+		if (Array.isArray(conv.messages) && conv.messages.length > 0) {
+			const firstId = parseInt(conv.messages[0]?.id, 10) || 0;
+			const lastId = parseInt(conv.messages[conv.messages.length - 1]?.id, 10) || 0;
+			const newestFirst = conv.messages.length > 1 && (firstId > lastId || (firstId === 0 && lastId === 0));
+			mergeMessagesIntoGuildConv(rec, conv.messages, newestFirst);
+		}
+
+		activeGuildConv = rec;
+		lastOpenedConvIsGuild = true;
+		return true;
+	}
+
+	function detectGuildThreadRate(rawTitle, isGold) {
+		const title = String(rawTitle || '').trim();
+		if (!title) return null;
+		let copperMult = null;
+		let goldMult = null;
+
+		const multRe = /(?:^|[^\d.,])([12][.,]\d{1,2})(?![.,]\d)\s*(?:x|\u00d7)?/gi;
+		let m;
+		while ((m = multRe.exec(title)) !== null) {
+			const val = parseFloat(m[1].replace(',', '.'));
+			if (Number.isNaN(val)) continue;
+			if (val >= 1.78 && val <= 2.05) copperMult = val;
+			else if (val >= 1.08 && val <= 1.75) goldMult = val;
+		}
+		if (copperMult === null && /(?:^|[^\d.,])2\s*(?:x|\u00d7)(?![\d])/i.test(title)) {
+			copperMult = 2.0;
+		}
+		const pctRe = /(?:^|[^\d.,])(\d{1,3}(?:[.,]\d{1,2})?)\s*%/g;
+		while ((m = pctRe.exec(title)) !== null) {
+			const pct = parseFloat(m[1].replace(',', '.'));
+			if (Number.isNaN(pct)) continue;
+			if (pct >= 78 && pct <= 105 && copperMult === null) copperMult = Math.round((1 + (pct / 100)) * 10000) / 10000;
+			else if (pct >= 8 && pct <= 75 && goldMult === null) goldMult = Math.round((1 + (pct / 100)) * 10000) / 10000;
+		}
+
+		const chosen = isGold ? goldMult : copperMult;
+		if (chosen === null) return null;
+		return { mult: chosen, pct: Math.round((chosen - 1) * 10000) / 100 };
+	}
+
+	function setupGuildChatTrackers() {
+		seedGuildConvHeadersFromFH();
+		if (FH.Main?.OpenConversation) {
+			ingestConversationOpen(FH.Main.OpenConversation);
+		}
+		window.addEventListener('forgehammer#StartUpDone', () => {
+			seedGuildConvHeadersFromFH();
+			if (FH.Main?.OpenConversation) ingestConversationOpen(FH.Main.OpenConversation);
+		}, { once: true, passive: true });
+
+		FH.proxy.addHandler('ConversationService', 'getOverviewForCategory', (data) => {
+			recordConvCategoryPayload(data?.responseData?.category);
+		});
+
+		FH.proxy.addHandler('ConversationService', 'getCategory', (data) => {
+			recordConvCategoryPayload(data?.responseData);
+		});
+
+		FH.proxy.addHandler('ConversationService', 'getConversation', (data) => {
+			ingestConversationOpen(data?.responseData);
+			if ($('#OwnPartBoxBody').length > 0) scheduleActiveBoxRefresh(25);
+		});
+
+		FH.proxy.addHandler('ConversationService', 'getMessages', (data, postData) => {
+			const msgs = Array.isArray(data?.responseData) ? data.responseData : data?.responseData?.messages;
+			if (!Array.isArray(msgs) || msgs.length === 0) return;
+			const reqArgs = extractMatchingRequestData(postData, 'getMessages');
+			const cid = parseInt(reqArgs?.[0] ?? msgs[0]?.conversationId, 10) || activeGuildConv?.id || 0;
+			const rec = cid ? recentGuildConvsById.get(cid) : null;
+			if (!rec) return;
+			const firstId = parseInt(msgs[0]?.id, 10) || 0;
+			const lastId = parseInt(msgs[msgs.length - 1]?.id, 10) || 0;
+			const newestFirst = msgs.length > 1 && (firstId > lastId || (firstId === 0 && lastId === 0));
+			if (mergeMessagesIntoGuildConv(rec, msgs, newestFirst) && $('#OwnPartBoxBody').length > 0) {
+				scheduleActiveBoxRefresh(25);
+			}
+		});
+
+		FH.proxy.addHandler('ConversationService', 'sendMessage', (data, postData) => {
+			const msg = data?.responseData;
+			if (!msg || typeof msg !== 'object') return;
+			const reqArgs = extractMatchingRequestData(postData, 'sendMessage');
+			const cid = parseInt(msg.conversationId ?? reqArgs?.[0], 10) || (lastOpenedConvIsGuild ? activeGuildConv?.id : 0) || 0;
+			const rec = cid ? recentGuildConvsById.get(cid) : null;
+			if (!rec) return;
+			if (mergeMessagesIntoGuildConv(rec, [msg], false) && $('#OwnPartBoxBody').length > 0) {
+				scheduleActiveBoxRefresh(20);
+			}
+		});
+
+		FH.proxy.addHandler('ConversationService', 'markMessageRead', () => {
+			if (activeGuildConv && activeGuildConv.closedAt === 0) {
+				activeGuildConv.closedAt = Date.now();
+			}
+		});
+
+		if (typeof FH.proxy.addWsHandler === 'function') {
+			FH.proxy.addWsHandler('ConversationService', 'getNewMessage', (data) => {
+				const msg = data?.responseData || data;
+				if (!msg || typeof msg !== 'object') return;
+				const cid = parseInt(msg.conversationId, 10) || 0;
+				const rec = cid ? recentGuildConvsById.get(cid) : null;
+				if (!rec) return;
+				if (mergeMessagesIntoGuildConv(rec, [msg], false) && $('#OwnPartBoxBody').length > 0) {
+					scheduleActiveBoxRefresh(20);
+				}
+			});
+		}
+	}
+
+
+	function parseGuildChatPositions(rawText, slotsCount, mode, contextHints) {
+		const raw = String(rawText || '').trim();
+		if (!raw) return { places: [], isAll: false, isCancel: false };
+
+		const isCancel = /\b(zp[e\u011b]t|ru[s\u0161][i\u00ed]m|storno|sry|sorry|omyl|nic|neberu)\b/i.test(raw);
+		if (mode === 'offer' && /\b(v[s\u0161]e(?:chno)?|all|voln[e\u00e9])\b/i.test(raw)) {
+			const all = [];
+			for (let p = 1; p <= slotsCount; p++) all.push(p);
+			return { places: all, isAll: true, isCancel: false };
+		}
+
+		const hasExplicitP = /\bp\s*[1-7]\b/i.test(raw);
+		const normRaw = normChatMatchText(raw);
+		const mentionsTarget = Boolean(
+			(contextHints?.ownerNorm && contextHints.ownerNorm.length >= 3 && normRaw.includes(contextHints.ownerNorm)) ||
+			(contextHints?.gbWord && contextHints.gbWord.length >= 4 && normRaw.includes(contextHints.gbWord))
+		);
+
+		if (mode === 'claim' && !hasExplicitP && !mentionsTarget && !isCancel && raw.length > 28) {
+			return { places: [], isAll: false, isCancel: false };
+		}
+
+		let cleaned = raw
+			.replace(/\(\s*[\d\s.,]+\s*\)/g, ' ')
+			.replace(/\[\s*[\d\s.,]+\s*\]/g, ' ')
+			.replace(/\b[12][.,](?:0\d*|8\d*|9\d*)\s*(?:x|\u00d7)?\b/gi, ' ')
+			.replace(/\b[12][.,]\d+\s*(?:x|\u00d7)\b/gi, ' ')
+			.replace(/\b\d+(?:[.,]\d+)?\s*%/g, ' ')
+			.replace(/\b(?:lvl?|\u00farove\u0148|uroven|za|cca|od|do)\s*\d+\b/gi, ' ')
+			.replace(/\b\d+\s*(?:min|hod|h|s|sec|bv|fp|ks|sekt\w*)\b/gi, ' ')
+			.replace(/\b\d{2,}\b/g, ' ');
+
+		const found = [];
+		const pushPlace = (n) => {
+			const v = parseInt(n, 10);
+			if (v >= 1 && v <= slotsCount && !found.includes(v)) found.push(v);
+		};
+
+		cleaned = cleaned.replace(/(?:p\s*)?([1-7])\s*(?:[-\u2013\u2014~]|a[\u017ez]|\.\.+)\s*(?:p\s*)?([1-7])\b/gi, (_, a, b) => {
+			const s = Math.min(parseInt(a, 10), parseInt(b, 10));
+			const e = Math.max(parseInt(a, 10), parseInt(b, 10));
+			for (let k = s; k <= e; k++) pushPlace(k);
+			return ' ';
+		});
+
+		const singleRe = /(?:^|[^\w\d]|p\s*)([1-7])(?=$|[^\w\d])/gi;
+		let sm;
+		while ((sm = singleRe.exec(cleaned)) !== null) {
+			pushPlace(sm[1]);
+		}
+
+		return { places: found, isAll: false, isCancel };
+	}
+
+	function isMatchingGbAttachment(msg, ownerId, entityIdNum, cityEntityIdStr, curLevel) {
+		const att = msg?.attachment;
+		if (!att || att.type !== 'great_building') return false;
+		const attOwnerId = parseInt(att.player?.player_id ?? att.player_id ?? att.playerId ?? att.ownerId, 10) || msg.senderId;
+		if (attOwnerId !== ownerId) return false;
+		const attEntityId = parseInt(att.entityId ?? att.entity_id, 10) || 0;
+		const attCityId = String(att.cityEntityId || att.city_entity_id || '');
+		const sameBuilding = (attEntityId > 0 && entityIdNum > 0)
+			? (attEntityId === entityIdNum)
+			: Boolean(attCityId && cityEntityIdStr && attCityId === cityEntityIdStr);
+		if (!sameBuilding) return false;
+		const attLv = (att.level !== undefined && att.level !== null && att.level !== '') ? parseInt(att.level, 10) : null;
+		if (attLv !== null && !Number.isNaN(attLv) && curLevel > 0 && attLv !== curLevel) return false;
+		return true;
+	}
+
+	function analyzeGuildConvForGb(convRec, ownerId, ownerName, entity, curLevel, slotsCount) {
+		if (!convRec || !Array.isArray(convRec.messages) || convRec.messages.length === 0) return null;
+		const msgs = convRec.messages;
+		const entityIdNum = parseInt(entity?.id, 10) || 0;
+		const cityEntityIdStr = String(entity?.cityentity_id || '');
+		const gbFullName = resolveBuildingName(cityEntityIdStr, '');
+		const ownerNorm = normChatMatchText(ownerName);
+		const gbNorm = normChatMatchText(gbFullName);
+		const gbWord = gbNorm.split(' ').find(w => w.length >= 4) || gbNorm;
+		const hints = { ownerNorm, gbNorm, gbWord };
+		const myId = parseInt(FH.Player?.ID, 10) || 0;
+
+		let anchorIdx = -1;
+		for (let i = msgs.length - 1; i >= 0; i--) {
+			if (isMatchingGbAttachment(msgs[i], ownerId, entityIdNum, cityEntityIdStr, curLevel)) {
+				anchorIdx = i;
+				break;
+			}
+		}
+
+		if (anchorIdx >= 0) {
+			const offeredSet = new Set();
+			let hasExplicitOffer = false;
+			let otherGbStarted = false;
+			const claimsBySender = new Map();
+
+			const applyOwnerOfferMsg = (txt) => {
+				const parsed = parseGuildChatPositions(txt, slotsCount, 'offer', hints);
+				if (parsed.places.length > 0) {
+					hasExplicitOffer = true;
+					for (const p of parsed.places) offeredSet.add(p);
+					return true;
+				}
+				return false;
+			};
+
+			if (msgs[anchorIdx].text && msgs[anchorIdx].senderId === ownerId) {
+				applyOwnerOfferMsg(msgs[anchorIdx].text);
+			}
+
+			let remainingTracker = null;
+			for (let i = anchorIdx + 1; i < msgs.length; i++) {
+				const m = msgs[i];
+				if (m.attachment && m.attachment.type === 'great_building') {
+					if (!isMatchingGbAttachment(m, ownerId, entityIdNum, cityEntityIdStr, curLevel)) {
+						otherGbStarted = true;
+					}
+					continue;
+				}
+				if (!m.text || m.senderId <= 0) continue;
+
+				if (otherGbStarted) {
+					const nm = normChatMatchText(m.text);
+					const mentionsThisOwner = ownerNorm.length >= 3 && nm.includes(ownerNorm);
+					const mentionsThisGb = gbWord.length >= 4 && nm.includes(gbWord);
+					if (!mentionsThisOwner && !mentionsThisGb) continue;
+				}
+
+				if (m.senderId === ownerId) {
+					if (applyOwnerOfferMsg(m.text)) {
+						remainingTracker = new Set(offeredSet);
+					}
+					continue;
+				}
+
+				const parsed = parseGuildChatPositions(m.text, slotsCount, 'claim', hints);
+				if (parsed.isCancel && parsed.places.length === 0) {
+					claimsBySender.delete(m.senderId);
+					continue;
+				}
+				if (parsed.places.length === 1) {
+					const p = parsed.places[0];
+					claimsBySender.set(m.senderId, { playerId: m.senderId, playerName: m.senderName, isSelf: m.senderId === myId, place: p });
+					if (remainingTracker) remainingTracker.delete(p);
+				} else if (parsed.places.length >= 2) {
+					const baseSet = remainingTracker || (offeredSet.size > 0 ? new Set(offeredSet) : null);
+					if (baseSet && parsed.places.every(x => baseSet.has(x)) && (baseSet.size - parsed.places.length) === 1) {
+						const newSet = new Set(parsed.places);
+						let removedPlace = null;
+						for (const bp of baseSet) { if (!newSet.has(bp)) removedPlace = bp; }
+						if (removedPlace !== null) {
+							claimsBySender.set(m.senderId, { playerId: m.senderId, playerName: m.senderName, isSelf: m.senderId === myId, place: removedPlace });
+							remainingTracker = newSet;
+						}
+					}
+				}
+			}
+
+			if (!hasExplicitOffer && anchorIdx > 0) {
+				const prevMsg = msgs[anchorIdx - 1];
+				if (prevMsg.senderId === ownerId && !prevMsg.attachment && prevMsg.text && prevMsg.text.length <= 24) {
+					applyOwnerOfferMsg(prevMsg.text);
+				}
+			}
+
+			return { matchedGb: true, matchType: 'attachment', hasExplicitOffer, offeredSet, claimsBySender };
+		}
+
+		if (ownerNorm.length < 3 || gbWord.length < 3) return null;
+		const chainMatches = [];
+		const startScan = Math.max(0, msgs.length - 25);
+		for (let i = startScan; i < msgs.length; i++) {
+			const m = msgs[i];
+			if (!m.text) continue;
+			const lines = m.text.split(/\r\n|\r|\n/);
+			for (const line of lines) {
+				const nl = normChatMatchText(line);
+				if (nl.includes(ownerNorm) && (nl.includes(gbNorm) || nl.includes(gbWord))) {
+					let tail = nl.replace(ownerNorm, ' ');
+					if (gbNorm) tail = tail.replace(gbNorm, ' ');
+					tail = tail.replace(gbWord, ' ');
+					const parsed = parseGuildChatPositions(tail, slotsCount, 'offer', hints);
+					chainMatches.push({ msg: m, places: parsed.places });
+					break;
+				}
+			}
+		}
+
+		if (chainMatches.length === 0) return null;
+		const latest = chainMatches[chainMatches.length - 1];
+		const offeredSet = new Set(latest.places);
+		const claimsBySender = new Map();
+		for (let i = 1; i < chainMatches.length; i++) {
+			const prevSet = new Set(chainMatches[i - 1].places);
+			const curSet = new Set(chainMatches[i].places);
+			const removed = [];
+			for (const p of prevSet) { if (!curSet.has(p)) removed.push(p); }
+			const sender = chainMatches[i].msg;
+			if (removed.length === 1 && sender.senderId > 0 && sender.senderId !== ownerId) {
+				claimsBySender.set(sender.senderId, { playerId: sender.senderId, playerName: sender.senderName, isSelf: sender.senderId === myId, place: removed[0] });
+			}
+		}
+		return { matchedGb: true, matchType: 'chain', hasExplicitOffer: true, offeredSet, claimsBySender };
+	}
+
+	function findRelevantGuildConvForGb(ownerId, ownerName, entity, curLevel, slotsCount) {
+		if (!lastOpenedConvIsGuild || !activeGuildConv || !activeGuildConv.isGuild) return null;
+		const now = Date.now();
+
+		const candidates = [activeGuildConv];
+		for (const rec of Array.from(recentGuildConvsById.values()).reverse()) {
+			if (rec && rec.isGuild && rec.id !== activeGuildConv.id) candidates.push(rec);
+		}
+
+		for (const rec of candidates) {
+			if (rec.closedAt > 0 && (now - rec.closedAt) > GUILD_THREAD_MATCH_MAX_AGE_MS) continue;
+			const analysis = analyzeGuildConvForGb(rec, ownerId, ownerName, entity, curLevel, slotsCount);
+			if (analysis && analysis.matchedGb) {
+				return { convRec: rec, analysis };
+			}
+		}
+
+		const freshOpenOrJustClosed = (activeGuildConv.closedAt === 0) || ((now - activeGuildConv.closedAt) <= GUILD_THREAD_RATE_FALLBACK_MS);
+		if (freshOpenOrJustClosed) {
+			return { convRec: activeGuildConv, analysis: null };
+		}
+		return null;
+	}
+
+	function peekGuildThreadRateForGb(ownerId, ownerName, entity, curLevel, isGold, slotsCount) {
+		const hit = findRelevantGuildConvForGb(ownerId, ownerName, entity, curLevel, slotsCount);
+		if (!hit) return null;
+		return detectGuildThreadRate(hit.convRec.title, isGold);
+	}
+
+	function resolveGuildChatDetails(ctx, occupiedByOther) {
+		const { ownerId, ownerName, entity, curLevel, isGold, slotsCount, extInvestors } = ctx;
+		const hit = findRelevantGuildConvForGb(ownerId, ownerName, entity, curLevel, slotsCount);
+		if (!hit) return null;
+
+		const { convRec, analysis } = hit;
+		const threadRate = detectGuildThreadRate(convRec.title, isGold);
+		const threadTitle = cleanGuildThreadTitle(convRec.title);
+		const threadFullTitle = String(convRec.title || threadTitle).trim();
+
+		if (!analysis || !analysis.matchedGb) {
+			if (!threadRate) return null;
+			return {
+				convId: convRec.id,
+				threadTitle,
+				threadFullTitle,
+				threadRate,
+				matchedGb: false,
+				hasExplicitOffer: false,
+				offerLabel: '',
+				myClaimedPlaces: [],
+				pendingOtherList: [],
+				slots: {}
+			};
+		}
+
+		const occupiedOtherPids = new Set();
+		for (const k of Object.keys(occupiedByOther || {})) {
+			const occ = occupiedByOther[k];
+			if (occ && occ.playerId) occupiedOtherPids.add(occ.playerId);
+		}
+		const partialByPid = new Map();
+		if (Array.isArray(extInvestors)) {
+			for (const inv of extInvestors) {
+				if (inv && !inv.isSelf && inv.playerId > 0 && inv.fp > 0) partialByPid.set(inv.playerId, inv.fp);
+			}
+		}
+
+		const slots = {};
+		for (let p = 1; p <= slotsCount; p++) {
+			const isOffered = analysis.hasExplicitOffer ? analysis.offeredSet.has(p) : true;
+			slots[p] = {
+				isOffered,
+				isUnoffered: Boolean(analysis.hasExplicitOffer && !isOffered),
+				isMine: false,
+				otherClaims: []
+			};
+		}
+
+		const myClaimedPlaces = [];
+		const pendingOtherList = [];
+		for (const claim of analysis.claimsBySender.values()) {
+			const p = claim.place;
+			if (!slots[p]) continue;
+			if (claim.isSelf) {
+				slots[p].isMine = true;
+				if (!myClaimedPlaces.includes(p)) myClaimedPlaces.push(p);
+			} else if (!occupiedOtherPids.has(claim.playerId)) {
+				const entry = {
+					playerId: claim.playerId,
+					playerName: claim.playerName || `Hr\u00e1\u010d #${claim.playerId}`,
+					place: p,
+					partialFp: partialByPid.get(claim.playerId) || 0
+				};
+				slots[p].otherClaims.push(entry);
+				pendingOtherList.push(entry);
+			}
+		}
+
+		myClaimedPlaces.sort((a, b) => a - b);
+		pendingOtherList.sort((a, b) => a.place - b.place);
+
+		return {
+			convId: convRec.id,
+			threadTitle,
+			threadFullTitle,
+			threadRate,
+			matchedGb: true,
+			matchType: analysis.matchType,
+			hasExplicitOffer: analysis.hasExplicitOffer,
+			offerLabel: analysis.hasExplicitOffer ? formatPlacesCompact(analysis.offeredSet) : '',
+			myClaimedPlaces,
+			pendingOtherList,
+			slots
+		};
+	}
+
+
 	function saveAllySnapshot(ownerId, entityId, cityEntityId, curLevel, isGold, slotsCount, investedSum, totalFP, selfFp, selfPlace, isLocked, otherInvestors) {
 		if (!ownerId || !entityId) return;
 		ensureInspectedLoaded();
@@ -2065,6 +2728,7 @@
 			if (h && !h.isSelf) { occupiedByOther[p] = h; usedOtherOrders.add(h.orderPos); }
 			else occupiedByOther[p] = null;
 		}
+		const guildChat = boxMode === 'guild' ? resolveGuildChatDetails(ctx, occupiedByOther) : null;
 		const strayOthers = otherInvestors.filter(inv => !usedOtherOrders.has(inv.orderPos));
 		const maxStrayFp = strayOthers.length > 0 ? strayOthers[0].fp : 0;
 
@@ -2227,7 +2891,7 @@
 			saveAllySnapshot(ownerId, entity.id, entity.cityentity_id, curLevel, isGold, slotsCount, investedSum, totalFP, selfContribution, selfRankNow, selfHeldSec?.status === 'SECURED', otherInvestors);
 		}
 
-		return { boxMode, rel, lockedLevel: false, ownerId, ownerName, isGold, goldCfg, copperCfg, targetMult: shownMult, tolMult, selfContribution, actualRemaining, rows };
+		return { boxMode, rel, lockedLevel: false, ownerId, ownerName, isGold, goldCfg, copperCfg, targetMult: shownMult, tolMult, selfContribution, actualRemaining, guildChat, rows };
 	}
 
 	function computeOwnOrGuildData() {
@@ -2321,6 +2985,9 @@
 
 		const gbKey = `${entity.id}_${curLevel}`;
 		const tableSlots = useTable ? readOwnPartTableSlots(gbKey, slotsCount, baseRewardsByPlace, fallbackMult) : null;
+		const guildThreadRate = (boxMode === 'guild' && useTable && manualTableOverrideGbKey !== gbKey)
+			? peekGuildThreadRateForGb(ownerId, ownerName, entity, curLevel, isGold, slotsCount)
+			: null;
 		const activeSlots = [];
 		const targetFp = {};
 		const minAcceptFp = {};
@@ -2351,8 +3018,9 @@
 				let extra = 0;
 				let tolPct;
 				if (tableSlots && tableSlots[p]) {
-					const tPct = tableSlots[p].pct;
-					extra = tableSlots[p].extraFp || 0;
+					const useThreadPct = Boolean(guildThreadRate && typeof guildThreadRate.pct === 'number');
+					const tPct = useThreadPct ? guildThreadRate.pct : tableSlots[p].pct;
+					extra = useThreadPct ? 0 : (tableSlots[p].extraFp || 0);
 					myPct = Math.max(tPct, myPersonalPct);
 					tolPct = isGold ? (tPct >= 49 ? tPct : Math.min(defaultGoldTol, tPct)) : Math.min(defaultCopperTol, tPct);
 				} else {
@@ -2449,6 +3117,29 @@
 		return `<span class="pm-sec-badge unsafe">\u274C Nepoji\u0161t\u011bno${miss}</span>`;
 	}
 
+	function buildGuildChatBarHtml(gc) {
+		if (!gc) return '';
+		const parts = [`<span class="pm-chat-thread" title="${FH.HTML.escapeHtml(gc.threadFullTitle || gc.threadTitle)}">\uD83D\uDCAC ${FH.HTML.escapeHtml(gc.threadTitle)}</span>`];
+		if (gc.matchedGb) {
+			if (gc.hasExplicitOffer && gc.offerLabel) {
+				parts.push(`<span class="pm-chat-pill offer">Vyps\u00e1no: ${FH.HTML.escapeHtml(gc.offerLabel)}</span>`);
+			} else {
+				parts.push(`<span class="pm-chat-pill muted">V chatu</span>`);
+			}
+			if (Array.isArray(gc.myClaimedPlaces) && gc.myClaimedPlaces.length > 0) {
+				parts.push(`<span class="pm-chat-pill mine">\uD83C\uDFAF Ty: ${gc.myClaimedPlaces.map(p => 'P' + p).join(', ')}</span>`);
+			}
+			if (Array.isArray(gc.pendingOtherList) && gc.pendingOtherList.length > 0) {
+				for (const item of gc.pendingOtherList.slice(0, 3)) {
+					parts.push(`<span class="pm-chat-pill warn" title="Zapsal pozici v cechovn\u00edm chatu, ale zat\u00edm nem\u00e1 vlo\u017een\u00fd pln\u00fd n\u00e1hoz">\u26A0\uFE0F P${item.place}: ${FH.HTML.escapeHtml(item.playerName)}</span>`);
+				}
+			}
+		} else if (gc.threadRate) {
+			parts.push(`<span class="pm-chat-pill muted">Sazba vl\u00e1kna: ${formatMultCz(gc.threadRate.mult)}&times;</span>`);
+		}
+		return `<div class="pm-guild-chat-bar">${parts.join('')}</div>`;
+	}
+
 	function buildGuildGbBoxHtml(d) {
 		const isAlly = d.boxMode === 'ally';
 		const boxCls = isAlly ? ' class="pm-ally-box"' : '';
@@ -2458,12 +3149,14 @@
 		const tierLbl = d.isGold ? '\uD83D\uDFE1' : '\uD83D\uDFE4';
 		const multStr = formatMultCz(d.targetMult);
 		const rightSwitch = d.isGold ? buildGoldSwitchHtml(d.goldCfg) : buildGuildCopperSwitchHtml(d.copperCfg);
+		const guildChat = !isAlly ? (d.guildChat || null) : null;
 
 		if (d.lockedLevel) {
 			return `<div id="pm-guild-box"${boxCls}><div class="pm-guild-head"><span><span class="pm-guild-title">${titleTxt}</span> <span class="${badgeCls}">${badgeTxt}</span></span><span style="font-size:13px;font-weight:700;">\uD83D\uDD12 \u00darove\u0148 zat\u00edm nen\u00ed odem\u010den\u00e1</span></div></div>`;
 		}
 
 		const out = [`<div id="pm-guild-box"${boxCls}><div class="pm-guild-head"><span><span class="pm-guild-title">${titleTxt}</span><span class="${badgeCls}">${badgeTxt}</span><span class="pm-snipe-bonus">(${tierLbl} ${multStr}&times;)</span></span>${rightSwitch}</div>`];
+		if (guildChat) out.push(buildGuildChatBarHtml(guildChat));
 		if (d.rows.length === 0) {
 			out.push(`<div class="pm-snipe-empty">V\u0161echny odm\u011bnov\u00e9 pozice jsou u\u017e obsazen\u00e9.</div></div>`);
 			return out.join('');
@@ -2472,33 +3165,64 @@
 		out.push(`<table class="foe-table pm-guild-table"><thead><tr><th>#</th><th class="text-center">N\u00e1hoz (${multStr}&times;)</th><th class="text-center">Z\u00e1klad</th><th class="text-center">Ji\u0161t\u011bn\u00ed</th></tr></thead><tbody>`);
 		for (const row of d.rows) {
 			const badgeHtml = formatGuildSecBadge(row.sec);
+			const chatSlot = (guildChat && guildChat.matchedGb) ? (guildChat.slots?.[row.place] || null) : null;
+			const otherNames = (chatSlot && chatSlot.otherClaims.length > 0)
+				? chatSlot.otherClaims.map(c => c.partialFp > 0 ? `${FH.HTML.escapeHtml(c.playerName)} (${FH.HTML.Format(c.partialFp)})` : FH.HTML.escapeHtml(c.playerName)).join(', ')
+				: '';
+			const otherNamesRaw = (chatSlot && chatSlot.otherClaims.length > 0)
+				? chatSlot.otherClaims.map(c => c.playerName).join(', ')
+				: '';
+			const chatNoteHtml = otherNames
+				? `<span class="pm-chat-note warn">\u26A0\uFE0F V chatu: ${otherNames}</span>`
+				: (chatSlot?.isMine
+					? (row.rowType === 'SELF_HELD' ? '' : `<span class="pm-chat-note mine">\uD83C\uDFAF Tvoje z chatu</span>`)
+					: (chatSlot?.isUnoffered ? `<span class="pm-chat-note unoffered">\uD83D\uDD12 Nevyps\u00e1no${guildChat.offerLabel ? ' (' + FH.HTML.escapeHtml(guildChat.offerLabel) + ')' : ''}</span>` : ''));
+
 			if (row.rowType === 'SELF_HELD') {
 				out.push(`<tr class="bg-blue"><td class="pm-place-cell">\uD83D\uDCCD P${row.place}</td><td class="text-center"><b>Dr\u017e\u00ed\u0161 (${FH.HTML.Format(row.selfContribution)})</b></td><td class="text-center">${FH.HTML.Format(row.baseFp)}</td><td class="text-center">${badgeHtml}</td></tr>`);
 			} else if (row.rowType === 'LOWER_FREE') {
 				const freeLbl = row.blockedClose ? 'nelze (1 BV)' : `voln\u00e1 (${FH.HTML.Format(row.effTarget)})`;
-				out.push(`<tr class="text-grey"><td class="pm-place-cell">P${row.place}</td><td class="text-center"><small>${freeLbl}</small></td><td class="text-center">${FH.HTML.Format(row.baseFp)}</td><td class="text-center">${badgeHtml}</td></tr>`);
+				const trCls = otherNames ? 'text-grey pm-row-chat-taken' : (chatSlot?.isUnoffered ? 'text-grey pm-row-chat-unoffered' : 'text-grey');
+				out.push(`<tr class="${trCls}"><td class="pm-place-cell">P${row.place}</td><td class="text-center"><small>${freeLbl}</small>${chatNoteHtml}</td><td class="text-center">${FH.HTML.Format(row.baseFp)}</td><td class="text-center">${badgeHtml}</td></tr>`);
 			} else if (row.rowType === 'BLOCKED_CLOSE') {
-				out.push(`<tr class="text-grey"><td class="pm-place-cell">P${row.place}</td><td class="text-center"><small>pln\u00fd ${FH.HTML.Format(row.fullTarget)} (zb\u00fdv\u00e1 ${FH.HTML.Format(row.actualRemaining)})</small></td><td class="text-center">${FH.HTML.Format(row.baseFp)}</td><td class="text-center">${badgeHtml}</td></tr>`);
+				const trCls = chatSlot?.isUnoffered ? 'text-grey pm-row-chat-unoffered' : 'text-grey';
+				out.push(`<tr class="${trCls}"><td class="pm-place-cell">P${row.place}</td><td class="text-center"><small>pln\u00fd ${FH.HTML.Format(row.fullTarget)} (zb\u00fdv\u00e1 ${FH.HTML.Format(row.actualRemaining)})</small>${chatNoteHtml}</td><td class="text-center">${FH.HTML.Format(row.baseFp)}</td><td class="text-center">${badgeHtml}</td></tr>`);
 			} else {
-				const rowCls = row.isSelfPartial ? 'bg-blue' : (row.sec.status === 'SECURED' ? 'bg-green' : '');
+				let rowCls = row.isSelfPartial ? 'bg-blue' : (row.sec.status === 'SECURED' ? 'bg-green' : '');
+				let btnExtraCls = '';
+				if (otherNames) {
+					rowCls = 'pm-row-chat-taken';
+					btnExtraCls = ' chat-warn';
+				} else if (chatSlot?.isMine) {
+					rowCls = row.isSelfPartial ? 'bg-blue pm-row-chat-mine' : 'pm-row-chat-mine';
+				} else if (chatSlot?.isUnoffered) {
+					rowCls = (rowCls ? rowCls + ' ' : '') + 'pm-row-chat-unoffered';
+					btnExtraCls = ' chat-unoffered';
+				}
 				const btnLabel = row.selfContribution > 0
 					? `+${FH.HTML.Format(row.topUp)} <small style="font-size:12.5px;font-weight:600;">(=${FH.HTML.Format(row.effTarget)})</small>`
 					: `${FH.HTML.Format(row.topUp)}`;
 				const redNote = row.reduced ? `<span class="pm-reduced-note">kr\u00e1ceno z ${FH.HTML.Format(row.fullTarget)} (p\u0159ehozeno)</span>` : '';
-				const tTip = row.reduced
+				let tTip = row.reduced
 					? `P\u0159ehozen\u00e1 VB: kr\u00e1ceno z ${FH.HTML.Format(row.fullTarget)} na poji\u0161t\u011bn\u00fdch ${FH.HTML.Format(row.effTarget)} BV (nech\u00e1v\u00e1 m\u00edsto pro ni\u017e\u0161\u00ed pozice a min. 1 BV v budov\u011b)`
 					: `Kliknut\u00edm zkop\u00edruje\u0161 / vlo\u017e\u00ed\u0161 n\u00e1hoz (${FH.HTML.Format(row.topUp)} BV)`;
-				out.push(`<tr class="${rowCls}"><td class="pm-place-cell">${row.isSelfPartial ? '\uD83D\uDCCD ' : ''}P${row.place}</td><td class="text-center"><strong class="pm-guild-copy copy-fp clickable" data-copy="${row.topUp}" title="${tTip}">${btnLabel}</strong>${redNote}</td><td class="text-center">${FH.HTML.Format(row.baseFp)}</td><td class="text-center">${badgeHtml}</td></tr>`);
+				if (otherNamesRaw) {
+					tTip = `POZOR: Pozici P${row.place} si v cechovn\u00edm chatu u\u017e zapsal ${FH.HTML.escapeHtml(otherNamesRaw)}! (${tTip})`;
+				} else if (chatSlot?.isUnoffered) {
+					tTip = `POZOR: Majitel v chatu vypsal jen ${FH.HTML.escapeHtml(guildChat.offerLabel || 'jin\u00e9 pozice')} \u2014 P${row.place} nebyla vyps\u00e1na! (${tTip})`;
+				}
+				out.push(`<tr class="${rowCls}"><td class="pm-place-cell">${row.isSelfPartial ? '\uD83D\uDCCD ' : ''}P${row.place}</td><td class="text-center"><strong class="pm-guild-copy copy-fp clickable${btnExtraCls}" data-copy="${row.topUp}" title="${tTip}">${btnLabel}</strong>${redNote}${chatNoteHtml}</td><td class="text-center">${FH.HTML.Format(row.baseFp)}</td><td class="text-center">${badgeHtml}</td></tr>`);
 			}
 		}
 		out.push(`</tbody></table></div>`);
 		return out.join('');
 	}
 
-	function switchActiveGbToTableMode() {
+	function switchActiveGbToTableMode(markManualOverride) {
 		const gb = FH.Main?.CurrentGB;
 		const ent = gb?.Entity;
 		if (!ent) return;
+		if (markManualOverride) manualTableOverrideGbKey = `${ent.id}_${ent.level}`;
 		const ownerId = parseInt(ent.player_id, 10);
 		if (!ownerId) return;
 		const isOwn = Boolean(FH.Player?.ID && ownerId === parseInt(FH.Player.ID, 10));
@@ -2622,6 +3346,7 @@
 			e.preventDefault(); e.stopPropagation();
 			const mode = String($(this).data('gold-mode') || '');
 			const scope = String($(this).data('pm-scope') || '');
+			if (mode === 'table') manualTableOverrideGbKey = '';
 			if (scope === 'own-gold' && (mode === 'table' || mode === '1.2' || mode === 'mine' || mode === '1.5')) {
 				FH.Storage.setItem(STORAGE_OWN_GOLD_MODE_KEY, mode); renderIntoOwnPartBox();
 			} else if (scope === 'own-copper' && (mode === '2.0' || mode === 'table')) {
@@ -2634,7 +3359,7 @@
 		});
 
 		$(document).off('input.pmOwnTbl change.pmOwnTbl keyup.pmOwnTbl').on('input.pmOwnTbl change.pmOwnTbl keyup.pmOwnTbl', '#OwnPartBox #OwnPartTable input, #OwnPartBox #costFactor', function () {
-			switchActiveGbToTableMode();
+			switchActiveGbToTableMode(true);
 			refreshActiveBoxInPlace();
 			scheduleActiveBoxRefresh(50);
 		});
@@ -2642,7 +3367,7 @@
 		$(document).off('click.pmOwnPresets').on('click.pmOwnPresets', '#OwnPartBox button, #OwnPartBox .btn', function (e) {
 			if ($(e.target).closest('#pm-own-box, #pm-guild-box, #pm-snipe-box').length > 0) return;
 			const txt = $(this).text().trim();
-			if (/^\d+(?:[.,]\d+)?\s*%$/.test(txt)) switchActiveGbToTableMode();
+			if (/^\d+(?:[.,]\d+)?\s*%$/.test(txt)) switchActiveGbToTableMode(true);
 			scheduleActiveBoxRefresh(25);
 			setTimeout(refreshActiveBoxInPlace, 110);
 		});

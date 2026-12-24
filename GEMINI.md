@@ -25,6 +25,9 @@ Zásuvný modul pro **Forge Hammer** (Forge of Empires) pro výpočet 100% jist�
 4. **🛡️ Cechovní nához & ⭐ Plný nához (`#pm-guild-box`):**
    - Pro členy vlastního cechu a hráče označené hvězdičkou (`★`) zobrazuje bezpečné plné náhozy a kontroluje jejich 100% jištění.
    - U přehozených nebo těsných VB automaticky krátí nához tak, aby nedošlo k nechtěnému zavření úrovně budovy a zůstalo místo pro nižší pozice.
+   - **Integrace cechovních vláken (výhradně pro vlákna z kategorie `Cech` a pouze pro `🛡️ Cechovní nához`):**
+     - Živě sleduje vypsané a zamluvené pozice v otevřeném cechovním vlákně (včetně real-time WebSocket zpráv `ConversationService.getNewMessage` i po zavření okna zpráv tlačítkem *Otevřít*): upozorní na pozici zapsanou jiným členem cechu, který ještě nevložil BV (`⚠️ V chatu: <Jméno>`), zvýrazní vlastní zapsanou pozici (`🎯 Tvoje z chatu`) a označí nevypsané pozice (`🔒 Nevypsáno`).
+     - Automaticky rozpozná sazbu z názvu cechovního vlákna (např. `1.99x`, `1.9`, `Zlaté 1.5x` vs. `Zlaté 1.2x`) v režimu `Tab`.
 
 ---
 
@@ -40,6 +43,8 @@ Zásuvný modul pro **Forge Hammer** (Forge of Empires) pro výpočet 100% jist�
 | `src/04-overview-box.js` | Binární vyhledávání nejlepšího možného zámku (`solveBestCaseLockTotal`) a vyhodnocení seznamu budov hráče pro přehledové okno (`evaluateOverviewRows`). |
 | `src/04b-overview-ui.js` | Normalizace dat ze seznamu VB i návštěvy města, vykreslení a aktualizace plovoucího okna `#pmSnipeOverviewBox`. |
 | `src/05-own-guild-calc.js` | Konfigurace a přepínače násobků (Měď/Zlato), živé čtení `%` ze sloupců `#OwnPartTable` a výpočet pojištění vlastní VB (`computeOwnGbInsuranceState`). |
+| `src/05a-guild-chat-state.js` | Sledování cechovních konverzací (`ConversationService` HTTP + WebSocket), přísné filtrování výhradně na kategorii `Cech` a detekce sazby z názvu vlákna (`detectGuildThreadRate`). |
+| `src/05a2-guild-chat-parser.js` | Párování příloh VB a textových řetězců v cechovním chatu s otevřenou VB, vyhodnocení vypsaných pozic majitele a zamluvených pozic spoluhráčů (`resolveGuildChatDetails`). |
 | `src/05b-guild-ally-solver.js` | Výpočet cechovních a hvězdičkových plných náhozů včetně krácení u přehozených VB (`computeGuildOrAllyState`, `computeOwnOrGuildData`). |
 | `src/06-own-guild-ui.js` | HTML šablony pro `#pm-own-box` a `#pm-guild-box`, napojení na `Parts.CalcBody` a `Calculator.BuildTable`, obsluha jQuery událostí a export `globalThis.PMPodhozy`. |
 | `pm-podhozy.js` | Výsledný spojený skript v kořeni repozitáře připravený k okamžitému načtení ve Forge Hammeru (generovaný ze `src/*.js` a `bundle.json`). |
@@ -79,7 +84,15 @@ Zásuvný modul pro **Forge Hammer** (Forge of Empires) pro výpočet 100% jist�
 
 ## 5. Deník změn a náměty do budoucna (TODO)
 
-### Poslední stav (2026-12-20)
+### Poslední stav (2026-12-24)
+- **Napojení cechovních vláken na Cechovní nához (`src/05a-guild-chat-state.js`, `src/05a2-guild-chat-parser.js`):**
+  - Aktivní **výhradně u vláken z kategorie `Cech`** (nikdy u společenských, oficiálních ani soukromých 1-na-1 zpráv) a **pouze v režimu `🛡️ Cechovní nához`** (`boxMode === 'guild'`, nikdy u vlastního pojištění, hvězdičkových `★` hráčů mimo cech ani podhozů).
+  - V záhlaví `#pm-guild-box` přibyl kompaktní řádek `.pm-guild-chat-bar` s názvem cechovního vlákna, rozsahem vypsaných pozic majitele (`Vypsáno: 1–5`), vlastní zapsanou pozicí (`🎯 Ty: P1`) a varováním na pozice zamluvené v chatu jiným spoluhráčem, který ještě nedokončil vklad (`⚠️ P2: Behemontus`), včetně živého příjmu WebSocket zpráv `ConversationService.getNewMessage` i po zavření okna zpráv.
+  - Přímo u řádků pozic `P1–P5` / `P1–P7` se zobrazuje `🎯 Tvoje z chatu`, `⚠️ V chatu: <Jméno>` (s oranžovým varováním na tlačítku vkladu, dokud hráč BV skutečně nevloží) a `🔒 Nevypsáno` u pozic, které majitel v chatu nevypsal.
+  - V režimu `Tab` se automaticky detekuje sazba z názvu cechovního vlákna (např. u zlatých úrovní `1,5×` ve vlákně `1.5` vs. vlastní zlatý bonus s ochranou `1,2×` ve vlákně `1.2`, u mědi ochrana `1,99×` / `1,9×` podle názvu vlákna) i poté, co FoE při kliknutí na *Otevřít* zavře okno zpráv (`markMessageRead`).
+  - Všech 11 modulů `src/*.js` (každý pod 420 řádky) i spojený `pm-podhozy.js` (3 449 řádků) ověřeny přes `node --check` a sadu 12 simulačních testů na Node 24.
+
+### Předchozí stav (2026-12-20)
 - Provedena kompletní kontrola projektu: všech 9 modulů `src/*.js` i spojený `pm-podhozy.js` jsou 100% synchronní a bez syntaktických chyb (`node --check` na Node 24).
 - Založen projektový deník `GEMINI.md`.
 - **Vyčištění kódu (hotovo):** spojený `pm-podhozy.js` má nyní 2 724 řádků a všechny moduly i celek prošly `node --check` i zkušebním načtením v Node (s atrapou `FH` i bez ní).

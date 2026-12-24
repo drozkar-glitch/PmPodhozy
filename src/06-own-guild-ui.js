@@ -66,6 +66,29 @@
 		return `<span class="pm-sec-badge unsafe">\u274C Nepoji\u0161t\u011bno${miss}</span>`;
 	}
 
+	function buildGuildChatBarHtml(gc) {
+		if (!gc) return '';
+		const parts = [`<span class="pm-chat-thread" title="${FH.HTML.escapeHtml(gc.threadFullTitle || gc.threadTitle)}">\uD83D\uDCAC ${FH.HTML.escapeHtml(gc.threadTitle)}</span>`];
+		if (gc.matchedGb) {
+			if (gc.hasExplicitOffer && gc.offerLabel) {
+				parts.push(`<span class="pm-chat-pill offer">Vyps\u00e1no: ${FH.HTML.escapeHtml(gc.offerLabel)}</span>`);
+			} else {
+				parts.push(`<span class="pm-chat-pill muted">V chatu</span>`);
+			}
+			if (Array.isArray(gc.myClaimedPlaces) && gc.myClaimedPlaces.length > 0) {
+				parts.push(`<span class="pm-chat-pill mine">\uD83C\uDFAF Ty: ${gc.myClaimedPlaces.map(p => 'P' + p).join(', ')}</span>`);
+			}
+			if (Array.isArray(gc.pendingOtherList) && gc.pendingOtherList.length > 0) {
+				for (const item of gc.pendingOtherList.slice(0, 3)) {
+					parts.push(`<span class="pm-chat-pill warn" title="Zapsal pozici v cechovn\u00edm chatu, ale zat\u00edm nem\u00e1 vlo\u017een\u00fd pln\u00fd n\u00e1hoz">\u26A0\uFE0F P${item.place}: ${FH.HTML.escapeHtml(item.playerName)}</span>`);
+				}
+			}
+		} else if (gc.threadRate) {
+			parts.push(`<span class="pm-chat-pill muted">Sazba vl\u00e1kna: ${formatMultCz(gc.threadRate.mult)}&times;</span>`);
+		}
+		return `<div class="pm-guild-chat-bar">${parts.join('')}</div>`;
+	}
+
 	function buildGuildGbBoxHtml(d) {
 		const isAlly = d.boxMode === 'ally';
 		const boxCls = isAlly ? ' class="pm-ally-box"' : '';
@@ -75,12 +98,14 @@
 		const tierLbl = d.isGold ? '\uD83D\uDFE1' : '\uD83D\uDFE4';
 		const multStr = formatMultCz(d.targetMult);
 		const rightSwitch = d.isGold ? buildGoldSwitchHtml(d.goldCfg) : buildGuildCopperSwitchHtml(d.copperCfg);
+		const guildChat = !isAlly ? (d.guildChat || null) : null;
 
 		if (d.lockedLevel) {
 			return `<div id="pm-guild-box"${boxCls}><div class="pm-guild-head"><span><span class="pm-guild-title">${titleTxt}</span> <span class="${badgeCls}">${badgeTxt}</span></span><span style="font-size:13px;font-weight:700;">\uD83D\uDD12 \u00darove\u0148 zat\u00edm nen\u00ed odem\u010den\u00e1</span></div></div>`;
 		}
 
 		const out = [`<div id="pm-guild-box"${boxCls}><div class="pm-guild-head"><span><span class="pm-guild-title">${titleTxt}</span><span class="${badgeCls}">${badgeTxt}</span><span class="pm-snipe-bonus">(${tierLbl} ${multStr}&times;)</span></span>${rightSwitch}</div>`];
+		if (guildChat) out.push(buildGuildChatBarHtml(guildChat));
 		if (d.rows.length === 0) {
 			out.push(`<div class="pm-snipe-empty">V\u0161echny odm\u011bnov\u00e9 pozice jsou u\u017e obsazen\u00e9.</div></div>`);
 			return out.join('');
@@ -89,33 +114,64 @@
 		out.push(`<table class="foe-table pm-guild-table"><thead><tr><th>#</th><th class="text-center">N\u00e1hoz (${multStr}&times;)</th><th class="text-center">Z\u00e1klad</th><th class="text-center">Ji\u0161t\u011bn\u00ed</th></tr></thead><tbody>`);
 		for (const row of d.rows) {
 			const badgeHtml = formatGuildSecBadge(row.sec);
+			const chatSlot = (guildChat && guildChat.matchedGb) ? (guildChat.slots?.[row.place] || null) : null;
+			const otherNames = (chatSlot && chatSlot.otherClaims.length > 0)
+				? chatSlot.otherClaims.map(c => c.partialFp > 0 ? `${FH.HTML.escapeHtml(c.playerName)} (${FH.HTML.Format(c.partialFp)})` : FH.HTML.escapeHtml(c.playerName)).join(', ')
+				: '';
+			const otherNamesRaw = (chatSlot && chatSlot.otherClaims.length > 0)
+				? chatSlot.otherClaims.map(c => c.playerName).join(', ')
+				: '';
+			const chatNoteHtml = otherNames
+				? `<span class="pm-chat-note warn">\u26A0\uFE0F V chatu: ${otherNames}</span>`
+				: (chatSlot?.isMine
+					? (row.rowType === 'SELF_HELD' ? '' : `<span class="pm-chat-note mine">\uD83C\uDFAF Tvoje z chatu</span>`)
+					: (chatSlot?.isUnoffered ? `<span class="pm-chat-note unoffered">\uD83D\uDD12 Nevyps\u00e1no${guildChat.offerLabel ? ' (' + FH.HTML.escapeHtml(guildChat.offerLabel) + ')' : ''}</span>` : ''));
+
 			if (row.rowType === 'SELF_HELD') {
 				out.push(`<tr class="bg-blue"><td class="pm-place-cell">\uD83D\uDCCD P${row.place}</td><td class="text-center"><b>Dr\u017e\u00ed\u0161 (${FH.HTML.Format(row.selfContribution)})</b></td><td class="text-center">${FH.HTML.Format(row.baseFp)}</td><td class="text-center">${badgeHtml}</td></tr>`);
 			} else if (row.rowType === 'LOWER_FREE') {
 				const freeLbl = row.blockedClose ? 'nelze (1 BV)' : `voln\u00e1 (${FH.HTML.Format(row.effTarget)})`;
-				out.push(`<tr class="text-grey"><td class="pm-place-cell">P${row.place}</td><td class="text-center"><small>${freeLbl}</small></td><td class="text-center">${FH.HTML.Format(row.baseFp)}</td><td class="text-center">${badgeHtml}</td></tr>`);
+				const trCls = otherNames ? 'text-grey pm-row-chat-taken' : (chatSlot?.isUnoffered ? 'text-grey pm-row-chat-unoffered' : 'text-grey');
+				out.push(`<tr class="${trCls}"><td class="pm-place-cell">P${row.place}</td><td class="text-center"><small>${freeLbl}</small>${chatNoteHtml}</td><td class="text-center">${FH.HTML.Format(row.baseFp)}</td><td class="text-center">${badgeHtml}</td></tr>`);
 			} else if (row.rowType === 'BLOCKED_CLOSE') {
-				out.push(`<tr class="text-grey"><td class="pm-place-cell">P${row.place}</td><td class="text-center"><small>pln\u00fd ${FH.HTML.Format(row.fullTarget)} (zb\u00fdv\u00e1 ${FH.HTML.Format(row.actualRemaining)})</small></td><td class="text-center">${FH.HTML.Format(row.baseFp)}</td><td class="text-center">${badgeHtml}</td></tr>`);
+				const trCls = chatSlot?.isUnoffered ? 'text-grey pm-row-chat-unoffered' : 'text-grey';
+				out.push(`<tr class="${trCls}"><td class="pm-place-cell">P${row.place}</td><td class="text-center"><small>pln\u00fd ${FH.HTML.Format(row.fullTarget)} (zb\u00fdv\u00e1 ${FH.HTML.Format(row.actualRemaining)})</small>${chatNoteHtml}</td><td class="text-center">${FH.HTML.Format(row.baseFp)}</td><td class="text-center">${badgeHtml}</td></tr>`);
 			} else {
-				const rowCls = row.isSelfPartial ? 'bg-blue' : (row.sec.status === 'SECURED' ? 'bg-green' : '');
+				let rowCls = row.isSelfPartial ? 'bg-blue' : (row.sec.status === 'SECURED' ? 'bg-green' : '');
+				let btnExtraCls = '';
+				if (otherNames) {
+					rowCls = 'pm-row-chat-taken';
+					btnExtraCls = ' chat-warn';
+				} else if (chatSlot?.isMine) {
+					rowCls = row.isSelfPartial ? 'bg-blue pm-row-chat-mine' : 'pm-row-chat-mine';
+				} else if (chatSlot?.isUnoffered) {
+					rowCls = (rowCls ? rowCls + ' ' : '') + 'pm-row-chat-unoffered';
+					btnExtraCls = ' chat-unoffered';
+				}
 				const btnLabel = row.selfContribution > 0
 					? `+${FH.HTML.Format(row.topUp)} <small style="font-size:12.5px;font-weight:600;">(=${FH.HTML.Format(row.effTarget)})</small>`
 					: `${FH.HTML.Format(row.topUp)}`;
 				const redNote = row.reduced ? `<span class="pm-reduced-note">kr\u00e1ceno z ${FH.HTML.Format(row.fullTarget)} (p\u0159ehozeno)</span>` : '';
-				const tTip = row.reduced
+				let tTip = row.reduced
 					? `P\u0159ehozen\u00e1 VB: kr\u00e1ceno z ${FH.HTML.Format(row.fullTarget)} na poji\u0161t\u011bn\u00fdch ${FH.HTML.Format(row.effTarget)} BV (nech\u00e1v\u00e1 m\u00edsto pro ni\u017e\u0161\u00ed pozice a min. 1 BV v budov\u011b)`
 					: `Kliknut\u00edm zkop\u00edruje\u0161 / vlo\u017e\u00ed\u0161 n\u00e1hoz (${FH.HTML.Format(row.topUp)} BV)`;
-				out.push(`<tr class="${rowCls}"><td class="pm-place-cell">${row.isSelfPartial ? '\uD83D\uDCCD ' : ''}P${row.place}</td><td class="text-center"><strong class="pm-guild-copy copy-fp clickable" data-copy="${row.topUp}" title="${tTip}">${btnLabel}</strong>${redNote}</td><td class="text-center">${FH.HTML.Format(row.baseFp)}</td><td class="text-center">${badgeHtml}</td></tr>`);
+				if (otherNamesRaw) {
+					tTip = `POZOR: Pozici P${row.place} si v cechovn\u00edm chatu u\u017e zapsal ${FH.HTML.escapeHtml(otherNamesRaw)}! (${tTip})`;
+				} else if (chatSlot?.isUnoffered) {
+					tTip = `POZOR: Majitel v chatu vypsal jen ${FH.HTML.escapeHtml(guildChat.offerLabel || 'jin\u00e9 pozice')} \u2014 P${row.place} nebyla vyps\u00e1na! (${tTip})`;
+				}
+				out.push(`<tr class="${rowCls}"><td class="pm-place-cell">${row.isSelfPartial ? '\uD83D\uDCCD ' : ''}P${row.place}</td><td class="text-center"><strong class="pm-guild-copy copy-fp clickable${btnExtraCls}" data-copy="${row.topUp}" title="${tTip}">${btnLabel}</strong>${redNote}${chatNoteHtml}</td><td class="text-center">${FH.HTML.Format(row.baseFp)}</td><td class="text-center">${badgeHtml}</td></tr>`);
 			}
 		}
 		out.push(`</tbody></table></div>`);
 		return out.join('');
 	}
 
-	function switchActiveGbToTableMode() {
+	function switchActiveGbToTableMode(markManualOverride) {
 		const gb = FH.Main?.CurrentGB;
 		const ent = gb?.Entity;
 		if (!ent) return;
+		if (markManualOverride) manualTableOverrideGbKey = `${ent.id}_${ent.level}`;
 		const ownerId = parseInt(ent.player_id, 10);
 		if (!ownerId) return;
 		const isOwn = Boolean(FH.Player?.ID && ownerId === parseInt(FH.Player.ID, 10));
@@ -239,6 +295,7 @@
 			e.preventDefault(); e.stopPropagation();
 			const mode = String($(this).data('gold-mode') || '');
 			const scope = String($(this).data('pm-scope') || '');
+			if (mode === 'table') manualTableOverrideGbKey = '';
 			if (scope === 'own-gold' && (mode === 'table' || mode === '1.2' || mode === 'mine' || mode === '1.5')) {
 				FH.Storage.setItem(STORAGE_OWN_GOLD_MODE_KEY, mode); renderIntoOwnPartBox();
 			} else if (scope === 'own-copper' && (mode === '2.0' || mode === 'table')) {
@@ -251,7 +308,7 @@
 		});
 
 		$(document).off('input.pmOwnTbl change.pmOwnTbl keyup.pmOwnTbl').on('input.pmOwnTbl change.pmOwnTbl keyup.pmOwnTbl', '#OwnPartBox #OwnPartTable input, #OwnPartBox #costFactor', function () {
-			switchActiveGbToTableMode();
+			switchActiveGbToTableMode(true);
 			refreshActiveBoxInPlace();
 			scheduleActiveBoxRefresh(50);
 		});
@@ -259,7 +316,7 @@
 		$(document).off('click.pmOwnPresets').on('click.pmOwnPresets', '#OwnPartBox button, #OwnPartBox .btn', function (e) {
 			if ($(e.target).closest('#pm-own-box, #pm-guild-box, #pm-snipe-box').length > 0) return;
 			const txt = $(this).text().trim();
-			if (/^\d+(?:[.,]\d+)?\s*%$/.test(txt)) switchActiveGbToTableMode();
+			if (/^\d+(?:[.,]\d+)?\s*%$/.test(txt)) switchActiveGbToTableMode(true);
 			scheduleActiveBoxRefresh(25);
 			setTimeout(refreshActiveBoxInPlace, 110);
 		});

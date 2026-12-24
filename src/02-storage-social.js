@@ -284,6 +284,7 @@
 		loadSavedSocialCache();
 		ensureInspectedLoaded();
 		syncAllFromFHDict();
+		setupGuildChatTrackers();
 
 		window.addEventListener('forgehammer#StartUpDone', () => { syncAllFromFHDict(); }, { once: true, passive: true });
 		FH.proxy.addHandler('GuildBattlegroundService', 'getBattleground', closeOverviewWindowIfOpen);
@@ -376,7 +377,7 @@
 			if (Array.isArray(rankings)) {
 				for (const r of rankings) { if (r && r.player) recordPlayerObj(r.player, null, 'ranking'); }
 			}
-			if (m === 'getConstruction' || m === 'contributeForgePoints') {
+			if (m === 'getConstruction' || m === 'contributeForgePoints' || m === 'getConstructionRanking') {
 				const reqArgs = extractMatchingRequestData(postData, m);
 				const reqEntityId = parseInt(reqArgs?.[0], 10) || 0;
 				const reqOwnerId = parseInt(reqArgs?.[1], 10) || 0;

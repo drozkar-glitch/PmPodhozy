@@ -31,6 +31,7 @@
 	let showOutOfRangeOpen = false;
 	let ownTablePctCache = {};
 	let ownTableSyncTimer = null;
+	let manualTableOverrideGbKey = '';
 	let overviewFilterTimer = null;
 
 	let sharedAudioCtx = null;
@@ -138,6 +139,22 @@
 			#pm-guild-box .pm-sec-badge.unsafe { background: rgba(239, 68, 68, 0.22); border: 1px solid rgba(248, 113, 113, 0.65); color: #fca5a5; }
 			#pm-guild-box .pm-sec-badge.blocked { background: rgba(220, 38, 38, 0.3); border: 1px solid #f87171; color: #fecaca; }
 			#pm-guild-box .pm-sec-badge.level { background: rgba(245, 158, 11, 0.25); border: 1px solid rgba(251, 191, 36, 0.7); color: #fde68a; }
+			#pm-guild-box .pm-guild-chat-bar { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; padding: 4px 8px; background: rgba(15, 23, 42, 0.78); border-top: 1px solid rgba(56, 189, 248, 0.22); border-bottom: 1px solid rgba(56, 189, 248, 0.22); font-size: 12px; color: #e2e8f0; }
+			#pm-guild-box .pm-chat-thread { font-weight: 700; color: #bae6fd; }
+			#pm-guild-box .pm-chat-pill { display: inline-block; padding: 1px 6px; border-radius: 4px; font-size: 11.5px; font-weight: 700; white-space: nowrap; }
+			#pm-guild-box .pm-chat-pill.offer { background: rgba(56, 189, 248, 0.18); border: 1px solid rgba(56, 189, 248, 0.48); color: #e0f2fe; }
+			#pm-guild-box .pm-chat-pill.mine { background: rgba(16, 185, 129, 0.24); border: 1px solid #34d399; color: #d1fae5; }
+			#pm-guild-box .pm-chat-pill.warn { background: rgba(245, 158, 11, 0.26); border: 1px solid #fbbf24; color: #fef08a; }
+			#pm-guild-box .pm-chat-pill.muted { background: rgba(148, 163, 184, 0.14); border: 1px solid rgba(148, 163, 184, 0.32); color: #cbd5e1; }
+			#pm-guild-box tr.pm-row-chat-mine { background: rgba(16, 185, 129, 0.18) !important; }
+			#pm-guild-box tr.pm-row-chat-taken { background: rgba(245, 158, 11, 0.16) !important; }
+			#pm-guild-box tr.pm-row-chat-unoffered { opacity: 0.62; }
+			#pm-guild-box .pm-guild-copy.chat-warn { background: rgba(245, 158, 11, 0.24); border-color: #f59e0b; color: #fde68a; }
+			#pm-guild-box .pm-guild-copy.chat-unoffered { background: rgba(100, 116, 139, 0.2); border-color: rgba(148, 163, 184, 0.45); color: #cbd5e1; }
+			#pm-guild-box .pm-chat-note { display: block; font-size: 11.5px; font-weight: 700; margin-top: 2px; line-height: 1.2; }
+			#pm-guild-box .pm-chat-note.mine { color: #6ee7b7; }
+			#pm-guild-box .pm-chat-note.warn { color: #fcd34d; }
+			#pm-guild-box .pm-chat-note.unoffered { color: #94a3b8; }
 		`;
 		(document.head || document.documentElement).appendChild(style);
 	}
