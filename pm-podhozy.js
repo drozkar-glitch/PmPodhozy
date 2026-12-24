@@ -150,6 +150,7 @@
 			#pm-guild-box .pm-chat-thread { font-weight: 700; color: #bae6fd; }
 			#pm-guild-box .pm-chat-pill { display: inline-block; padding: 1px 6px; border-radius: 4px; font-size: 11.5px; font-weight: 700; white-space: nowrap; }
 			#pm-guild-box .pm-chat-pill.offer { background: rgba(56, 189, 248, 0.18); border: 1px solid rgba(56, 189, 248, 0.48); color: #e0f2fe; }
+			#pm-guild-box .pm-chat-pill.batch { background: rgba(168, 85, 247, 0.22); border: 1px solid rgba(192, 132, 252, 0.55); color: #f3e8ff; }
 			#pm-guild-box .pm-chat-pill.mine { background: rgba(16, 185, 129, 0.24); border: 1px solid #34d399; color: #d1fae5; }
 			#pm-guild-box .pm-chat-pill.warn { background: rgba(245, 158, 11, 0.26); border: 1px solid #fbbf24; color: #fef08a; }
 			#pm-guild-box .pm-chat-pill.muted { background: rgba(148, 163, 184, 0.14); border: 1px solid rgba(148, 163, 184, 0.32); color: #cbd5e1; }
@@ -2443,37 +2444,426 @@
 	}
 
 
+	const RESERVED_GB_SHORT_TOKENS = new Set([
+		'bv', 'fp', 'xp', 'vb', 'ok', 'jj', 'nn', 'ne', 'jo', 'pls', 'plz',
+		'dik', 'diky', 'thx', 'vse', 'all', 'full', 'od', 'do', 'za', 'na', 'po', 've', 'ze'
+	]);
+
+	const EXTRA_GB_NICKNAMES = [
+		{ match: 'casska', short: ['ck'], words: ['cask', 'cassk', 'katedral'] },
+		{ match: 'letajici ostrov', short: ['lo'], words: ['ostrov'] },
+		{ match: 'arkticka oranzerie', short: ['ao'], words: ['oranz'] },
+		{ match: 'castel del monte', short: ['cdm'], words: ['castel', 'kastel', 'monte'] },
+		{ match: 'socha dia', short: ['sd'], words: ['diov', 'zeus', 'dia'] },
+		{ match: 'alcatraz', short: [], words: ['alca', 'alka', 'alcatraz'] },
+		{ match: 'terakotova armada', short: ['ta'], words: ['terakot', 'tera'] },
+		{ match: 'hrad himeji', short: ['hh'], words: ['himeji', 'himej'] },
+		{ match: 'modra galaxie', short: ['mg'], words: ['galax'] },
+		{ match: 'vesmirny transporter', short: ['vt'], words: ['transport', 'transp'] },
+		{ match: 'chram relikvii', short: ['cr', 'chr'], words: ['relikv'] },
+		{ match: 'chram vasila', short: ['chvb', 'cvb'], words: ['vasil'] },
+		{ match: 'mys canaveral', short: ['mc'], words: ['canaveral', 'mys'] },
+		{ match: 'alexandrijsky majak', short: ['am'], words: ['majak', 'alexandr'] },
+		{ match: 'hagia sophia', short: ['hs'], words: ['hagi', 'sophi'] },
+		{ match: 'babylonska vez', short: [], words: ['babylon', 'babyl'] },
+		{ match: 'destny prales', short: ['dp'], words: ['prales'] },
+		{ match: 'semenna banka', short: ['sb'], words: ['semenn', 'semenk'] },
+		{ match: 'projekt virgo', short: ['pv'], words: ['virgo'] },
+		{ match: 'hvezdny pozorovatel', short: ['hp'], words: ['pozorovatel'] },
+		{ match: 'jadro umele inteligence', short: ['jui', 'ai'], words: ['jadro'] },
+		{ match: 'pegas', short: [], words: ['pegas'] },
+		{ match: 'hydra', short: [], words: ['hydr'] },
+		{ match: 'kentaur', short: [], words: ['kentaur'] },
+		{ match: 'sifon roztristeneho', short: ['sro'], words: ['sifon'] },
+		{ match: 'katalyzator', short: [], words: ['katalyz', 'katal'] },
+		{ match: 'valecna lod', short: ['vl'], words: ['valecn'] }
+	];
+
+	function extractGbAttachmentInfo(msg) {
+		const att = msg?.attachment;
+		if (!att || typeof att !== 'object') return null;
+		const attType = String(att.type?.value ?? att.type ?? '').trim().toLowerCase();
+		const cityEntityId = String(att.cityEntityId || att.city_entity_id || '').trim();
+		if (attType !== 'great_building' && !(cityEntityId && attType.includes('building'))) return null;
+		const ownerId = parseInt(att.player?.player_id ?? att.player_id ?? att.playerId ?? att.ownerId, 10) || msg.senderId || 0;
+		const entityId = parseInt(att.cityMapEntityId ?? att.entityId ?? att.entity_id, 10) || 0;
+		const rawLv = att.level;
+		const level = (rawLv !== undefined && rawLv !== null && rawLv !== '' && !Number.isNaN(parseInt(rawLv, 10)))
+			? parseInt(rawLv, 10)
+			: null;
+		const rawName = String(att.name || att.buildingName || '').trim();
+		return { ownerId, entityId, cityEntityId, level, rawName };
+	}
+
+	function isMatchingGbAttachment(msg, ownerId, entityIdNum, cityEntityIdStr, curLevel, allowNextLevel) {
+		const info = extractGbAttachmentInfo(msg);
+		if (!info || info.ownerId !== ownerId) return false;
+		const sameBuilding = (info.cityEntityId && cityEntityIdStr)
+			? (info.cityEntityId === cityEntityIdStr)
+			: Boolean(info.entityId > 0 && entityIdNum > 0 && info.entityId === entityIdNum);
+		if (!sameBuilding) return false;
+		if (info.level !== null && curLevel > 0) {
+			if (info.level === curLevel) return true;
+			if (allowNextLevel && info.level === curLevel + 1) return true;
+			return false;
+		}
+		return true;
+	}
+
+	function stemCzechGbWord(w) {
+		if (w.length < 6) return w;
+		const stemmed = w.replace(/(?:ova|ovy|ove|eho|emu|nim|ami|ech|ou|ka|ky|ku|ce|ci|ie|ii|a|e|i|o|u|y)$/, '');
+		return stemmed.length >= 4 ? stemmed : w;
+	}
+
+	function buildGbAliasProfile(cityEntityId, fallbackName) {
+		const fullName = resolveBuildingName(cityEntityId, fallbackName || '');
+		const normFull = normChatMatchText(fullName);
+		const shortSet = new Set();
+		const wordSet = new Set();
+
+		const words = normFull.split(/[^a-z0-9]+/).filter(Boolean);
+		if (words.length === 1 && words[0].length === 3 && !RESERVED_GB_SHORT_TOKENS.has(words[0])) {
+			shortSet.add(words[0]);
+			if (words[0] === 'arc') shortSet.add('ark');
+		}
+		if (words.length >= 2) {
+			let initBasic = '';
+			let initCh = '';
+			for (const w of words) {
+				if (w === 'del' || w === 'of' || w === 'the') continue;
+				initBasic += w[0];
+				initCh += w.startsWith('ch') ? 'ch' : w[0];
+			}
+			if (initBasic.length >= 2 && initBasic.length <= 5 && !RESERVED_GB_SHORT_TOKENS.has(initBasic)) shortSet.add(initBasic);
+			if (initCh.length >= 2 && initCh.length <= 5 && !RESERVED_GB_SHORT_TOKENS.has(initCh)) shortSet.add(initCh);
+		}
+
+		for (const w of words) {
+			if (w.length >= 4 && !RESERVED_GB_SHORT_TOKENS.has(w)) {
+				wordSet.add(w);
+				wordSet.add(stemCzechGbWord(w));
+			}
+		}
+
+		for (const rule of EXTRA_GB_NICKNAMES) {
+			if (normFull.includes(rule.match)) {
+				for (const s of rule.short) if (!RESERVED_GB_SHORT_TOKENS.has(s)) shortSet.add(s);
+				for (const kw of rule.words) wordSet.add(kw);
+			}
+		}
+
+		return {
+			fullName,
+			normFull,
+			typeKey: cityEntityId || normFull,
+			shorts: Array.from(shortSet),
+			words: Array.from(wordSet).sort((a, b) => b.length - a.length)
+		};
+	}
+
+	function findProfileSpansInText(normText, profile) {
+		const spans = [];
+		for (const kw of profile.words) {
+			const esc = kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+			const re = new RegExp(`(?:^|[^a-z])(${esc}[a-z]*)`, 'g');
+			let m;
+			while ((m = re.exec(normText)) !== null) {
+				const wordStart = m.index + (m[0].length - m[1].length);
+				spans.push({ start: wordStart, end: wordStart + m[1].length, token: m[1] });
+			}
+		}
+		for (const sh of profile.shorts) {
+			const esc = sh.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+			const re = new RegExp(`(?:^|[^a-z])(${esc})(?=$|[^a-z])`, 'g');
+			let m;
+			while ((m = re.exec(normText)) !== null) {
+				const shStart = m.index + (m[0].length - m[1].length);
+				const overlaps = spans.some(sp => shStart < sp.end && (shStart + m[1].length) > sp.start);
+				if (!overlaps) spans.push({ start: shStart, end: shStart + m[1].length, token: m[1] });
+			}
+		}
+		spans.sort((a, b) => a.start - b.start);
+		return spans;
+	}
+
+	function extractClauseForTargetGb(rawText, targetItem, batchItems) {
+		const normText = normChatMatchText(rawText);
+		if (!normText) return { scope: 'none', text: '' };
+		if (!Array.isArray(batchItems) || batchItems.length <= 1) {
+			return { scope: 'batch', text: rawText };
+		}
+
+		const distinctProfiles = new Map();
+		for (const item of batchItems) {
+			if (item?.profile && !distinctProfiles.has(item.profile.typeKey)) {
+				distinctProfiles.set(item.profile.typeKey, item.profile);
+			}
+		}
+
+		const hitsByType = new Map();
+		for (const [tKey, prof] of distinctProfiles.entries()) {
+			const sp = findProfileSpansInText(normText, prof);
+			if (sp.length > 0) hitsByType.set(tKey, sp);
+		}
+		if (hitsByType.size === 0) {
+			return { scope: 'batch', text: rawText };
+		}
+
+		const targetKey = targetItem.profile.typeKey;
+		if (!hitsByType.has(targetKey)) {
+			return { scope: 'other', text: null };
+		}
+
+		const stripSpans = (str, spList) => {
+			let out = str;
+			for (const sp of spList.slice().sort((a, b) => b.start - a.start)) {
+				out = out.slice(0, sp.start) + ' ' + out.slice(sp.end);
+			}
+			return out.trim();
+		};
+
+		if (hitsByType.size === 1) {
+			return { scope: 'direct', text: stripSpans(normText, hitsByType.get(targetKey)) };
+		}
+
+		const segments = normText.split(/[,;/|\n]+/);
+		if (segments.length > 1) {
+			const matchingSegs = [];
+			for (const seg of segments) {
+				const tSpans = findProfileSpansInText(seg, targetItem.profile);
+				if (tSpans.length > 0) matchingSegs.push(stripSpans(seg, tSpans));
+			}
+			if (matchingSegs.length > 0) {
+				return { scope: 'direct', text: matchingSegs.join(' ') };
+			}
+		}
+
+		const allSpans = [];
+		for (const [tKey, spList] of hitsByType.entries()) {
+			for (const sp of spList) allSpans.push({ typeKey: tKey, start: sp.start, end: sp.end });
+		}
+		allSpans.sort((a, b) => a.start - b.start);
+		const prefixBeforeFirst = normText.slice(0, allSpans[0].start);
+		const numbersBeforeAlias = /\d/.test(prefixBeforeFirst) && !/\d/.test(normText.slice(allSpans[allSpans.length - 1].end));
+
+		const pieces = [];
+		for (let i = 0; i < allSpans.length; i++) {
+			if (allSpans[i].typeKey !== targetKey) continue;
+			const segStart = numbersBeforeAlias ? (i > 0 ? allSpans[i - 1].end : 0) : allSpans[i].end;
+			const segEnd = numbersBeforeAlias ? allSpans[i].start : ((i + 1) < allSpans.length ? allSpans[i + 1].start : normText.length);
+			pieces.push(normText.slice(segStart, segEnd));
+		}
+		return { scope: 'direct', text: pieces.join(' ').trim() };
+	}
+
+	function findOwnerAttachmentBatch(msgs, anchorIdx, ownerId) {
+		const makeItem = (idx) => {
+			const info = extractGbAttachmentInfo(msgs[idx]);
+			if (!info || info.ownerId !== ownerId) return null;
+			return {
+				msgIdx: idx,
+				ownerId: info.ownerId,
+				entityId: info.entityId,
+				cityEntityId: info.cityEntityId,
+				level: info.level,
+				profile: buildGbAliasProfile(info.cityEntityId, info.rawName)
+			};
+		};
+
+		const centerItem = makeItem(anchorIdx);
+		if (!centerItem) return { items: [], targetBatchPos: 0, startMsgIdx: anchorIdx, endMsgIdx: anchorIdx };
+
+		const before = [];
+		let gap = 0;
+		for (let i = anchorIdx - 1; i >= 0 && before.length < 11; i--) {
+			const info = extractGbAttachmentInfo(msgs[i]);
+			if (info) {
+				if (info.ownerId !== ownerId) break;
+				before.push(makeItem(i));
+				gap = 0;
+				continue;
+			}
+			gap++;
+			if (gap > 2) break;
+		}
+		before.reverse();
+
+		const after = [];
+		gap = 0;
+		for (let i = anchorIdx + 1; i < msgs.length && (before.length + 1 + after.length) < 12; i++) {
+			const info = extractGbAttachmentInfo(msgs[i]);
+			if (info) {
+				if (info.ownerId !== ownerId) break;
+				after.push(makeItem(i));
+				gap = 0;
+				continue;
+			}
+			gap++;
+			if (gap > 2) break;
+		}
+
+		const items = [...before, centerItem, ...after];
+		const targetBatchPos = before.length;
+		return {
+			items,
+			targetBatchPos,
+			startMsgIdx: items[0].msgIdx,
+			endMsgIdx: items[items.length - 1].msgIdx
+		};
+	}
+
+	function didSelfAlreadyHoldInOtherBatchGb(ownerId, batchItem, place) {
+		try {
+			ensureInspectedLoaded();
+			for (const rec of Object.values(knownSelfContribs || {})) {
+				if (!rec || parseInt(rec.ownerId, 10) !== ownerId) continue;
+				if (parseInt(rec.selfPlace, 10) !== place) continue;
+				const sameEntity = batchItem.entityId > 0 && parseInt(rec.entityId, 10) === batchItem.entityId;
+				const sameCityType = batchItem.cityEntityId && rec.cityEntityId === batchItem.cityEntityId &&
+					(batchItem.level === null || rec.level === batchItem.level);
+				if (sameEntity || sameCityType) return true;
+			}
+			for (const [k, snap] of Object.entries(inspectedGbs || {})) {
+				if (!snap || !k.startsWith(`${ownerId}_`)) continue;
+				if (parseInt(snap.selfPlace, 10) !== place || !(snap.selfFp > 0)) continue;
+				const snapEntId = parseInt(k.split('_')[1], 10) || 0;
+				const sameEntity = batchItem.entityId > 0 && snapEntId === batchItem.entityId;
+				const sameCityType = batchItem.cityEntityId && snap.cityEntityId === batchItem.cityEntityId &&
+					(batchItem.level === null || snap.level === batchItem.level);
+				if (sameEntity || sameCityType) return true;
+			}
+		} catch (_) {}
+		return false;
+	}
+
+	function resolvePoolClaimsForTargetBatchGb(batch, slotsCount, directByBatchPos, poolTokensByPlace, liveState, myId) {
+		const batchSize = batch.items.length;
+		const targetPos = batch.targetBatchPos;
+		const ownerId = batch.items[targetPos]?.ownerId || 0;
+		const targetDirectMap = directByBatchPos[targetPos] || new Map();
+		const outBySender = new Map(targetDirectMap);
+
+		for (let p = 1; p <= slotsCount; p++) {
+			const tokens = (poolTokensByPlace.get(p) || []).slice();
+			if (tokens.length === 0) continue;
+
+			const gbAssigned = new Array(batchSize).fill(null);
+			for (let k = 0; k < batchSize; k++) {
+				for (const dc of (directByBatchPos[k] || new Map()).values()) {
+					if (dc.place === p) {
+						gbAssigned[k] = { playerId: dc.playerId, direct: true };
+						break;
+					}
+				}
+			}
+			if (gbAssigned[targetPos]) continue;
+
+			const usedTokenIdx = new Set();
+
+			const liveHolderPid = liveState?.holderByPlace?.get(p) || 0;
+			if (liveHolderPid > 0) {
+				const tIdx = tokens.findIndex((t, idx) => !usedTokenIdx.has(idx) && t.playerId === liveHolderPid);
+				if (tIdx >= 0) usedTokenIdx.add(tIdx);
+				gbAssigned[targetPos] = { playerId: liveHolderPid, fulfilledLive: true };
+			}
+
+			for (let k = 0; k < batchSize; k++) {
+				if (k === targetPos || gbAssigned[k]) continue;
+				if (didSelfAlreadyHoldInOtherBatchGb(ownerId, batch.items[k], p)) {
+					const selfIdx = tokens.findIndex((t, idx) => !usedTokenIdx.has(idx) && t.isSelf);
+					if (selfIdx >= 0) {
+						usedTokenIdx.add(selfIdx);
+						gbAssigned[k] = tokens[selfIdx];
+					}
+				}
+			}
+
+			if (!gbAssigned[targetPos] && liveState?.partialByPid && liveState.partialByPid.size > 0) {
+				const partIdx = tokens.findIndex((t, idx) => !usedTokenIdx.has(idx) && !t.isSelf && (liveState.partialByPid.get(t.playerId) || 0) > 0);
+				if (partIdx >= 0) {
+					usedTokenIdx.add(partIdx);
+					gbAssigned[targetPos] = tokens[partIdx];
+				}
+			}
+
+			for (let k = 0; k < batchSize; k++) {
+				if (gbAssigned[k]) continue;
+				const nextIdx = tokens.findIndex((_, idx) => !usedTokenIdx.has(idx));
+				if (nextIdx < 0) break;
+				usedTokenIdx.add(nextIdx);
+				gbAssigned[k] = tokens[nextIdx];
+			}
+
+			const chosen = gbAssigned[targetPos];
+			if (chosen && !chosen.fulfilledLive && !chosen.direct && chosen.playerId > 0) {
+				outBySender.set(chosen.playerId, {
+					playerId: chosen.playerId,
+					playerName: chosen.playerName,
+					isSelf: chosen.playerId === myId,
+					place: p
+				});
+			}
+		}
+
+		return outBySender;
+	}
+
+
 	function parseGuildChatPositions(rawText, slotsCount, mode, contextHints) {
 		const raw = String(rawText || '').trim();
-		if (!raw) return { places: [], isAll: false, isCancel: false };
+		if (!raw) return { places: [], sequencePlaces: [], repeatCount: 1, appliesToAllBatch: false, isAll: false, isCancel: false };
 
 		const normRaw = normChatMatchText(raw);
 		const isCancel = /\b(zpet|rusim|storno|sry|sorry|omyl|nic|neberu)\b/.test(normRaw);
-		if (mode === 'offer' && /\b(vse(?:chno|chny)?|all|full|volne)\b/.test(normRaw)) {
-			const all = [];
-			for (let p = 1; p <= slotsCount; p++) all.push(p);
-			return { places: all, isAll: true, isCancel: false };
-		}
+		const appliesToAllBatch = /\b(vsude|oboje|obe|vsechny|vsech|komplet)\b/.test(normRaw);
 
-		const hasExplicitP = /\bp\s*[1-7]\b/i.test(raw);
-		const mentionsTarget = Boolean(
-			(contextHints?.ownerNorm && contextHints.ownerNorm.length >= 3 && normRaw.includes(contextHints.ownerNorm)) ||
-			(contextHints?.gbWord && contextHints.gbWord.length >= 4 && normRaw.includes(contextHints.gbWord))
-		);
-
-		if (mode === 'claim' && !hasExplicitP && !mentionsTarget && !isCancel && raw.length > 28) {
-			return { places: [], isAll: false, isCancel: false };
-		}
-
-		let cleaned = normRaw
+		let textWithoutRates = normRaw
 			.replace(/\(\s*[\d\s.,]+\s*\)/g, ' ')
 			.replace(/\[\s*[\d\s.,]+\s*\]/g, ' ')
 			.replace(/\b[12][.,](?:0\d*|8\d*|9\d*)\s*(?:x|\u00d7)?\b/g, ' ')
 			.replace(/\b[12][.,]\d+\s*(?:x|\u00d7)\b/g, ' ')
-			.replace(/\b\d+(?:[.,]\d+)?\s*%/g, ' ')
+			.replace(/\b\d+(?:[.,]\d+)?\s*%/g, ' ');
+
+		let repeatCount = 1;
+		textWithoutRates = textWithoutRates.replace(/(?:^|[^\d.,])(\d{1,2})\s*(?:x|\u00d7)(?![.,\d])/gi, (full, numStr) => {
+			const n = parseInt(numStr, 10);
+			if (n >= 2 && n <= 15) repeatCount = Math.max(repeatCount, n);
+			return ' ';
+		});
+
+		if (mode === 'offer' && /\b(vse(?:chno|chny)?|all|full|volne)\b/.test(textWithoutRates)) {
+			const all = [];
+			for (let p = 1; p <= slotsCount; p++) all.push(p);
+			return { places: all, sequencePlaces: [], repeatCount, appliesToAllBatch: true, isAll: true, isCancel: false };
+		}
+
+		const hasExplicitP = /\bp\s*[1-7]\b/i.test(raw);
+		const mentionsTarget = Boolean(
+			contextHints?.directClause ||
+			(contextHints?.ownerNorm && contextHints.ownerNorm.length >= 3 && normRaw.includes(contextHints.ownerNorm)) ||
+			(contextHints?.gbWord && contextHints.gbWord.length >= 4 && normRaw.includes(contextHints.gbWord))
+		);
+
+		if (mode === 'claim' && !hasExplicitP && !mentionsTarget && !isCancel && repeatCount === 1 && !appliesToAllBatch && raw.length > 28) {
+			return { places: [], sequencePlaces: [], repeatCount: 1, appliesToAllBatch: false, isAll: false, isCancel: false };
+		}
+
+		let cleaned = textWithoutRates
 			.replace(/\b(?:lvl?|uroven|za|cca|od|do)\s*\d+\b/g, ' ')
 			.replace(/\b\d+\s*(?:min|hod|h|s|sec|bv|fp|ks|sekt\w*)\b/g, ' ')
 			.replace(/\b\d{2,}\b/g, ' ');
+
+		const hasRangeSyntax = /(?:p\s*)?[1-7]\s*(?:[-\u2013\u2014~]|az|\.\.+)\s*(?:p\s*)?[1-7]\b/.test(cleaned);
+		const sequencePlaces = [];
+		if (!hasRangeSyntax) {
+			const seqRe = /(?:^|[^\w\d]|p\s*)([1-7])(?=$|[^\w\d])/g;
+			let qm;
+			while ((qm = seqRe.exec(cleaned)) !== null) {
+				const qv = parseInt(qm[1], 10);
+				if (qv >= 1 && qv <= slotsCount) sequencePlaces.push(qv);
+			}
+		}
 
 		const found = [];
 		const pushPlace = (n) => {
@@ -2494,35 +2884,10 @@
 			pushPlace(sm[1]);
 		}
 
-		return { places: found, isAll: false, isCancel };
+		return { places: found, sequencePlaces, repeatCount, appliesToAllBatch, isAll: false, isCancel };
 	}
 
-	function isMatchingGbAttachment(msg, ownerId, entityIdNum, cityEntityIdStr, curLevel, allowNextLevel) {
-		const att = msg?.attachment;
-		if (!att || typeof att !== 'object') return false;
-		const attType = String(att.type?.value ?? att.type ?? '').trim().toLowerCase();
-		const attCityId = String(att.cityEntityId || att.city_entity_id || '');
-		if (attType !== 'great_building' && !(attCityId && attType.includes('building'))) return false;
-
-		const attOwnerId = parseInt(att.player?.player_id ?? att.player_id ?? att.playerId ?? att.ownerId, 10) || msg.senderId;
-		if (attOwnerId !== ownerId) return false;
-
-		const attEntityId = parseInt(att.cityMapEntityId ?? att.entityId ?? att.entity_id, 10) || 0;
-		const sameBuilding = (attCityId && cityEntityIdStr)
-			? (attCityId === cityEntityIdStr)
-			: Boolean(attEntityId > 0 && entityIdNum > 0 && attEntityId === entityIdNum);
-		if (!sameBuilding) return false;
-
-		const attLv = (att.level !== undefined && att.level !== null && att.level !== '') ? parseInt(att.level, 10) : null;
-		if (attLv !== null && !Number.isNaN(attLv) && curLevel > 0) {
-			if (attLv === curLevel) return true;
-			if (allowNextLevel && attLv === curLevel + 1) return true;
-			return false;
-		}
-		return true;
-	}
-
-	function analyzeGuildConvForGb(convRec, ownerId, ownerName, entity, curLevel, slotsCount) {
+	function analyzeGuildConvForGb(convRec, ownerId, ownerName, entity, curLevel, slotsCount, liveState) {
 		if (!convRec || !Array.isArray(convRec.messages) || convRec.messages.length === 0) return null;
 		const msgs = convRec.messages;
 		const entityIdNum = parseInt(entity?.id, 10) || 0;
@@ -2531,7 +2896,7 @@
 		const ownerNorm = normChatMatchText(ownerName);
 		const gbNorm = normChatMatchText(gbFullName);
 		const gbWord = gbNorm.split(' ').find(w => w.length >= 4) || gbNorm;
-		const hints = { ownerNorm, gbNorm, gbWord };
+		const baseHints = { ownerNorm, gbNorm, gbWord, directClause: false };
 		const myId = parseInt(FH.Player?.ID, 10) || 0;
 
 		let anchorIdx = -1;
@@ -2551,13 +2916,20 @@
 		}
 
 		if (anchorIdx >= 0) {
+			const batch = findOwnerAttachmentBatch(msgs, anchorIdx, ownerId);
+			const batchSize = Math.max(1, batch.items.length);
+			const targetPos = batch.targetBatchPos;
+			const targetItem = batch.items[targetPos] || null;
+			const isMultiBatch = batchSize > 1;
+
 			const offeredSet = new Set();
 			let hasExplicitOffer = false;
-			let otherGbStarted = false;
-			const claimsBySender = new Map();
+			let afterBatchOtherGb = false;
+			const directByBatchPos = Array.from({ length: batchSize }, () => new Map());
+			const poolTokensByPlace = new Map();
 
-			const applyOwnerOfferMsg = (txt) => {
-				const parsed = parseGuildChatPositions(txt, slotsCount, 'offer', hints);
+			const applyOwnerOfferMsg = (txt, isDirect) => {
+				const parsed = parseGuildChatPositions(txt, slotsCount, 'offer', { ...baseHints, directClause: isDirect });
 				if (parsed.places.length > 0) {
 					hasExplicitOffer = true;
 					for (const p of parsed.places) offeredSet.add(p);
@@ -2566,69 +2938,142 @@
 				return false;
 			};
 
-			if (msgs[anchorIdx].text && msgs[anchorIdx].senderId === ownerId) {
-				applyOwnerOfferMsg(msgs[anchorIdx].text);
-			}
+			const removeSenderFromPools = (senderId) => {
+				for (const arr of poolTokensByPlace.values()) {
+					for (let k = arr.length - 1; k >= 0; k--) {
+						if (arr[k].playerId === senderId) arr.splice(k, 1);
+					}
+				}
+			};
 
 			let remainingTracker = null;
-			for (let i = anchorIdx + 1; i < msgs.length; i++) {
+			for (let i = batch.startMsgIdx; i < msgs.length; i++) {
 				const m = msgs[i];
-				if (m.attachment && typeof m.attachment === 'object') {
-					const mAttType = String(m.attachment.type?.value ?? m.attachment.type ?? '').toLowerCase();
-					if (mAttType === 'great_building' || m.attachment.cityEntityId) {
-						if (!isMatchingGbAttachment(m, ownerId, entityIdNum, cityEntityIdStr, curLevel, true)) {
-							otherGbStarted = true;
-						}
-						continue;
+				const attInfo = extractGbAttachmentInfo(m);
+				if (attInfo) {
+					if (i > batch.endMsgIdx && !isMatchingGbAttachment(m, ownerId, entityIdNum, cityEntityIdStr, curLevel, true)) {
+						afterBatchOtherGb = true;
 					}
+					if (!m.text || m.senderId !== ownerId || afterBatchOtherGb) continue;
 				}
 				if (!m.text || m.senderId <= 0) continue;
 
-				if (otherGbStarted) {
+				const clauseRes = (isMultiBatch && targetItem)
+					? extractClauseForTargetGb(m.text, targetItem, batch.items)
+					: { scope: 'batch', text: m.text };
+
+				if (afterBatchOtherGb && clauseRes.scope !== 'direct') {
 					const nm = normChatMatchText(m.text);
-					const mentionsThisOwner = ownerNorm.length >= 3 && nm.includes(ownerNorm);
-					const mentionsThisGb = gbWord.length >= 4 && nm.includes(gbWord);
-					if (!mentionsThisOwner && !mentionsThisGb) continue;
+					const mentionsOwner = ownerNorm.length >= 3 && nm.includes(ownerNorm);
+					const mentionsGb = gbWord.length >= 4 && nm.includes(gbWord);
+					if (!mentionsOwner && !mentionsGb) continue;
 				}
 
 				if (m.senderId === ownerId) {
-					if (applyOwnerOfferMsg(m.text)) {
-						remainingTracker = new Set(offeredSet);
+					if (clauseRes.scope !== 'other') {
+						if (applyOwnerOfferMsg(clauseRes.text ?? m.text, clauseRes.scope === 'direct')) {
+							remainingTracker = !isMultiBatch ? new Set(offeredSet) : null;
+						}
 					}
 					continue;
 				}
 
-				const parsed = parseGuildChatPositions(m.text, slotsCount, 'claim', hints);
+				if (isMultiBatch) {
+					let matchedAnySpecificGb = false;
+					for (let k = 0; k < batchSize; k++) {
+						const ck = extractClauseForTargetGb(m.text, batch.items[k], batch.items);
+						if (ck.scope !== 'direct') continue;
+						matchedAnySpecificGb = true;
+						const pk = parseGuildChatPositions(ck.text ?? '', slotsCount, 'claim', { ...baseHints, directClause: true });
+						if (pk.isCancel && pk.places.length === 0) {
+							directByBatchPos[k].delete(m.senderId);
+						} else if (pk.places.length === 1) {
+							directByBatchPos[k].set(m.senderId, { playerId: m.senderId, playerName: m.senderName, isSelf: m.senderId === myId, place: pk.places[0] });
+						}
+					}
+					if (matchedAnySpecificGb) continue;
+				}
+
+				const evalText = clauseRes.text ?? m.text;
+				const parsed = parseGuildChatPositions(evalText, slotsCount, 'claim', { ...baseHints, directClause: false });
 				if (parsed.isCancel && parsed.places.length === 0) {
-					claimsBySender.delete(m.senderId);
+					for (let k = 0; k < batchSize; k++) directByBatchPos[k].delete(m.senderId);
+					removeSenderFromPools(m.senderId);
 					continue;
 				}
+
+				if (!isMultiBatch) {
+					if (parsed.places.length === 1) {
+						const p = parsed.places[0];
+						directByBatchPos[0].set(m.senderId, { playerId: m.senderId, playerName: m.senderName, isSelf: m.senderId === myId, place: p });
+						if (remainingTracker) remainingTracker.delete(p);
+					} else if (parsed.places.length >= 2) {
+						const baseSet = remainingTracker || (offeredSet.size > 0 ? new Set(offeredSet) : null);
+						if (baseSet && parsed.places.every(x => baseSet.has(x)) && (baseSet.size - parsed.places.length) === 1) {
+							const newSet = new Set(parsed.places);
+							let removedPlace = null;
+							for (const bp of baseSet) { if (!newSet.has(bp)) removedPlace = bp; }
+							if (removedPlace !== null) {
+								directByBatchPos[0].set(m.senderId, { playerId: m.senderId, playerName: m.senderName, isSelf: m.senderId === myId, place: removedPlace });
+								remainingTracker = newSet;
+							}
+						}
+					}
+					continue;
+				}
+
+				if (parsed.sequencePlaces.length === batchSize && !parsed.appliesToAllBatch && parsed.repeatCount === 1) {
+					for (let k = 0; k < batchSize; k++) {
+						const seqPlace = parsed.sequencePlaces[k];
+						if (seqPlace >= 1 && seqPlace <= slotsCount) {
+							directByBatchPos[k].set(m.senderId, { playerId: m.senderId, playerName: m.senderName, isSelf: m.senderId === myId, place: seqPlace });
+						}
+					}
+					continue;
+				}
+
 				if (parsed.places.length === 1) {
 					const p = parsed.places[0];
-					claimsBySender.set(m.senderId, { playerId: m.senderId, playerName: m.senderName, isSelf: m.senderId === myId, place: p });
-					if (remainingTracker) remainingTracker.delete(p);
-				} else if (parsed.places.length >= 2) {
-					const baseSet = remainingTracker || (offeredSet.size > 0 ? new Set(offeredSet) : null);
-					if (baseSet && parsed.places.every(x => baseSet.has(x)) && (baseSet.size - parsed.places.length) === 1) {
-						const newSet = new Set(parsed.places);
-						let removedPlace = null;
-						for (const bp of baseSet) { if (!newSet.has(bp)) removedPlace = bp; }
-						if (removedPlace !== null) {
-							claimsBySender.set(m.senderId, { playerId: m.senderId, playerName: m.senderName, isSelf: m.senderId === myId, place: removedPlace });
-							remainingTracker = newSet;
+					const copies = parsed.appliesToAllBatch ? batchSize : Math.min(batchSize, Math.max(1, parsed.repeatCount));
+					if (copies >= batchSize) {
+						for (let k = 0; k < batchSize; k++) {
+							directByBatchPos[k].set(m.senderId, { playerId: m.senderId, playerName: m.senderName, isSelf: m.senderId === myId, place: p });
+						}
+					} else {
+						if (!poolTokensByPlace.has(p)) poolTokensByPlace.set(p, []);
+						const list = poolTokensByPlace.get(p);
+						for (let c = 0; c < copies; c++) {
+							list.push({ playerId: m.senderId, playerName: m.senderName, isSelf: m.senderId === myId, place: p });
 						}
 					}
 				}
 			}
 
-			if (!hasExplicitOffer && anchorIdx > 0) {
-				const prevMsg = msgs[anchorIdx - 1];
-				if (prevMsg.senderId === ownerId && !prevMsg.attachment && prevMsg.text && prevMsg.text.length <= 24) {
-					applyOwnerOfferMsg(prevMsg.text);
+			if (!hasExplicitOffer && batch.startMsgIdx > 0) {
+				const prevMsg = msgs[batch.startMsgIdx - 1];
+				if (prevMsg.senderId === ownerId && !prevMsg.attachment && prevMsg.text && prevMsg.text.length <= 32) {
+					const preClause = (isMultiBatch && targetItem)
+						? extractClauseForTargetGb(prevMsg.text, targetItem, batch.items)
+						: { scope: 'batch', text: prevMsg.text };
+					if (preClause.scope !== 'other') {
+						applyOwnerOfferMsg(preClause.text ?? prevMsg.text, preClause.scope === 'direct');
+					}
 				}
 			}
 
-			return { matchedGb: true, matchType: 'attachment', hasExplicitOffer, offeredSet, claimsBySender };
+			const claimsBySender = isMultiBatch
+				? resolvePoolClaimsForTargetBatchGb(batch, slotsCount, directByBatchPos, poolTokensByPlace, liveState, myId)
+				: directByBatchPos[0];
+
+			return {
+				matchedGb: true,
+				matchType: 'attachment',
+				batchSize,
+				batchPos: targetPos + 1,
+				hasExplicitOffer,
+				offeredSet,
+				claimsBySender
+			};
 		}
 
 		if (ownerNorm.length < 3 || gbWord.length < 3) return null;
@@ -2644,7 +3089,7 @@
 					let tail = nl.replace(ownerNorm, ' ');
 					if (gbNorm) tail = tail.replace(gbNorm, ' ');
 					tail = tail.replace(gbWord, ' ');
-					const parsed = parseGuildChatPositions(tail, slotsCount, 'offer', hints);
+					const parsed = parseGuildChatPositions(tail, slotsCount, 'offer', baseHints);
 					chainMatches.push({ msg: m, places: parsed.places });
 					break;
 				}
@@ -2665,10 +3110,11 @@
 				claimsBySender.set(sender.senderId, { playerId: sender.senderId, playerName: sender.senderName, isSelf: sender.senderId === myId, place: removed[0] });
 			}
 		}
-		return { matchedGb: true, matchType: 'chain', hasExplicitOffer: true, offeredSet, claimsBySender };
+		return { matchedGb: true, matchType: 'chain', batchSize: 1, batchPos: 1, hasExplicitOffer: true, offeredSet, claimsBySender };
 	}
 
-	function findRelevantGuildConvForGb(ownerId, ownerName, entity, curLevel, slotsCount) {
+
+	function findRelevantGuildConvForGb(ownerId, ownerName, entity, curLevel, slotsCount, liveState) {
 		if (!lastOpenedConvIsGuild || !activeGuildConv || !activeGuildConv.isGuild) return null;
 		const now = Date.now();
 
@@ -2679,7 +3125,7 @@
 
 		for (const rec of candidates) {
 			if (rec.closedAt > 0 && (now - rec.closedAt) > GUILD_THREAD_MATCH_MAX_AGE_MS) continue;
-			const analysis = analyzeGuildConvForGb(rec, ownerId, ownerName, entity, curLevel, slotsCount);
+			const analysis = analyzeGuildConvForGb(rec, ownerId, ownerName, entity, curLevel, slotsCount, liveState);
 			if (analysis && analysis.matchedGb) {
 				return { convRec: rec, analysis };
 			}
@@ -2693,13 +3139,13 @@
 	}
 
 	function peekGuildThreadRateForGb(ownerId, ownerName, entity, curLevel, isGold, slotsCount) {
-		const hit = findRelevantGuildConvForGb(ownerId, ownerName, entity, curLevel, slotsCount);
+		const hit = findRelevantGuildConvForGb(ownerId, ownerName, entity, curLevel, slotsCount, null);
 		if (!hit) return null;
 		return detectGuildThreadRate(hit.convRec.title, isGold);
 	}
 
 	function peekGuildClaimedPlacesByPlayer(ownerId, ownerName, entity, curLevel, slotsCount) {
-		const hit = findRelevantGuildConvForGb(ownerId, ownerName, entity, curLevel, slotsCount);
+		const hit = findRelevantGuildConvForGb(ownerId, ownerName, entity, curLevel, slotsCount, null);
 		if (!hit || !hit.analysis || !hit.analysis.matchedGb) return null;
 		const out = new Map();
 		for (const claim of hit.analysis.claimsBySender.values()) {
@@ -2710,9 +3156,34 @@
 		return out;
 	}
 
-	function resolveGuildChatDetails(ctx, occupiedByOther) {
+	function resolveGuildChatDetails(ctx, occupiedByOther, myHeldSlot) {
 		const { ownerId, ownerName, entity, curLevel, isGold, slotsCount, extInvestors } = ctx;
-		const hit = findRelevantGuildConvForGb(ownerId, ownerName, entity, curLevel, slotsCount);
+		const myId = parseInt(FH.Player?.ID, 10) || 0;
+
+		const heldPlaceByPid = new Map();
+		const holderByPlace = new Map();
+		if (myHeldSlot !== null && myHeldSlot !== undefined && myHeldSlot >= 1 && myId > 0) {
+			holderByPlace.set(myHeldSlot, myId);
+			heldPlaceByPid.set(myId, myHeldSlot);
+		}
+		for (const [placeKey, occ] of Object.entries(occupiedByOther || {})) {
+			const pNum = parseInt(placeKey, 10);
+			if (occ && occ.playerId > 0 && pNum >= 1) {
+				holderByPlace.set(pNum, occ.playerId);
+				const prev = heldPlaceByPid.get(occ.playerId);
+				if (prev === undefined || pNum < prev) heldPlaceByPid.set(occ.playerId, pNum);
+			}
+		}
+		const partialByPid = new Map();
+		if (Array.isArray(extInvestors)) {
+			for (const inv of extInvestors) {
+				if (inv && !inv.isSelf && inv.playerId > 0 && inv.fp > 0 && !heldPlaceByPid.has(inv.playerId)) {
+					partialByPid.set(inv.playerId, inv.fp);
+				}
+			}
+		}
+
+		const hit = findRelevantGuildConvForGb(ownerId, ownerName, entity, curLevel, slotsCount, { holderByPlace, partialByPid });
 		if (!hit) return null;
 
 		const { convRec, analysis } = hit;
@@ -2728,27 +3199,14 @@
 				threadFullTitle,
 				threadRate,
 				matchedGb: false,
+				batchSize: 1,
+				batchPos: 1,
 				hasExplicitOffer: false,
 				offerLabel: '',
 				myClaimedPlaces: [],
 				pendingOtherList: [],
 				slots: {}
 			};
-		}
-
-		const heldPlaceByPid = new Map();
-		for (const [placeKey, occ] of Object.entries(occupiedByOther || {})) {
-			const pNum = parseInt(placeKey, 10);
-			if (occ && occ.playerId > 0 && pNum >= 1) {
-				const prev = heldPlaceByPid.get(occ.playerId);
-				if (prev === undefined || pNum < prev) heldPlaceByPid.set(occ.playerId, pNum);
-			}
-		}
-		const partialByPid = new Map();
-		if (Array.isArray(extInvestors)) {
-			for (const inv of extInvestors) {
-				if (inv && !inv.isSelf && inv.playerId > 0 && inv.fp > 0) partialByPid.set(inv.playerId, inv.fp);
-			}
 		}
 
 		const slots = {};
@@ -2796,6 +3254,8 @@
 			threadRate,
 			matchedGb: true,
 			matchType: analysis.matchType,
+			batchSize: analysis.batchSize || 1,
+			batchPos: analysis.batchPos || 1,
 			hasExplicitOffer: analysis.hasExplicitOffer,
 			offerLabel: analysis.hasExplicitOffer ? formatPlacesCompact(analysis.offeredSet) : '',
 			myClaimedPlaces,
@@ -2882,7 +3342,7 @@
 			if (h && !h.isSelf) { occupiedByOther[p] = h; usedOtherOrders.add(h.orderPos); }
 			else occupiedByOther[p] = null;
 		}
-		const guildChat = boxMode === 'guild' ? resolveGuildChatDetails(ctx, occupiedByOther) : null;
+		const guildChat = boxMode === 'guild' ? resolveGuildChatDetails(ctx, occupiedByOther, myHeldSlot) : null;
 		const strayOthers = otherInvestors.filter(inv => !usedOtherOrders.has(inv.orderPos));
 		const maxStrayFp = strayOthers.length > 0 ? strayOthers[0].fp : 0;
 
@@ -3275,6 +3735,9 @@
 		if (!gc) return '';
 		const parts = [`<span class="pm-chat-thread" title="${FH.HTML.escapeHtml(gc.threadFullTitle || gc.threadTitle)}">\uD83D\uDCAC ${FH.HTML.escapeHtml(gc.threadTitle)}</span>`];
 		if (gc.matchedGb) {
+			if (gc.batchSize > 1) {
+				parts.push(`<span class="pm-chat-pill batch" title="Majitel vlo\u017eil ${gc.batchSize} budov najednou (${gc.batchPos}. budova shora)">\uD83D\uDCE6 D\u00e1vka ${gc.batchPos}/${gc.batchSize}</span>`);
+			}
 			if (gc.hasExplicitOffer && gc.offerLabel) {
 				parts.push(`<span class="pm-chat-pill offer">Vyps\u00e1no: ${FH.HTML.escapeHtml(gc.offerLabel)}</span>`);
 			} else {

@@ -70,6 +70,9 @@
 		if (!gc) return '';
 		const parts = [`<span class="pm-chat-thread" title="${FH.HTML.escapeHtml(gc.threadFullTitle || gc.threadTitle)}">\uD83D\uDCAC ${FH.HTML.escapeHtml(gc.threadTitle)}</span>`];
 		if (gc.matchedGb) {
+			if (gc.batchSize > 1) {
+				parts.push(`<span class="pm-chat-pill batch" title="Majitel vlo\u017eil ${gc.batchSize} budov najednou (${gc.batchPos}. budova shora)">\uD83D\uDCE6 D\u00e1vka ${gc.batchPos}/${gc.batchSize}</span>`);
+			}
 			if (gc.hasExplicitOffer && gc.offerLabel) {
 				parts.push(`<span class="pm-chat-pill offer">Vyps\u00e1no: ${FH.HTML.escapeHtml(gc.offerLabel)}</span>`);
 			} else {

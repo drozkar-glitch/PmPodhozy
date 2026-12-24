@@ -78,7 +78,7 @@
 			if (h && !h.isSelf) { occupiedByOther[p] = h; usedOtherOrders.add(h.orderPos); }
 			else occupiedByOther[p] = null;
 		}
-		const guildChat = boxMode === 'guild' ? resolveGuildChatDetails(ctx, occupiedByOther) : null;
+		const guildChat = boxMode === 'guild' ? resolveGuildChatDetails(ctx, occupiedByOther, myHeldSlot) : null;
 		const strayOthers = otherInvestors.filter(inv => !usedOtherOrders.has(inv.orderPos));
 		const maxStrayFp = strayOthers.length > 0 ? strayOthers[0].fp : 0;
 

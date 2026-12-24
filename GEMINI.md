@@ -44,7 +44,9 @@ Zásuvný modul pro **Forge Hammer** (Forge of Empires) pro výpočet 100% jist�
 | `src/04b-overview-ui.js` | Normalizace dat ze seznamu VB i návštěvy města, vykreslení a aktualizace plovoucího okna `#pmSnipeOverviewBox`. |
 | `src/05-own-guild-calc.js` | Konfigurace a přepínače násobků (Měď/Zlato), živé čtení `%` ze sloupců `#OwnPartTable` a výpočet pojištění vlastní VB (`computeOwnGbInsuranceState`). |
 | `src/05a-guild-chat-state.js` | Sledování cechovních konverzací (`ConversationService` HTTP + WebSocket), přísné filtrování výhradně na kategorii `Cech` a detekce sazby z názvu vlákna (`detectGuildThreadRate`). |
-| `src/05a2-guild-chat-parser.js` | Párování příloh VB a textových řetězců v cechovním chatu s otevřenou VB, vyhodnocení vypsaných pozic majitele a zamluvených pozic spoluhráčů (`resolveGuildChatDetails`). |
+| `src/05a1b-guild-chat-batch.js` | Seskupování dávkových příloh více VB najednou (`2–12` budov pod sebou od téhož majitele), české názvy/zkratky VB (`ck`, `lo`, `ao`, `cdm`, `ta`, `hh` aj.) a rozdělování dávkových zápisů pozic. |
+| `src/05a2-guild-chat-parser.js` | Parsování vypsaných a zamluvených pozic v cechovním chatu (včetně násobků počtu budov `2x`, `6x`, `všude`, pořadových seznamů i řetězců `analyzeGuildConvForGb`). |
+| `src/05a3-guild-chat-resolver.js` | Vyhodnocení stavu otevřené VB vůči cechovnímu vláknu (`resolveGuildChatDetails`, `peekGuildThreadRateForGb`, `peekGuildClaimedPlacesByPlayer`). |
 | `src/05b-guild-ally-solver.js` | Výpočet cechovních a hvězdičkových plných náhozů včetně krácení u přehozených VB (`computeGuildOrAllyState`, `computeOwnOrGuildData`). |
 | `src/06-own-guild-ui.js` | HTML šablony pro `#pm-own-box` a `#pm-guild-box`, napojení na `Parts.CalcBody` a `Calculator.BuildTable`, obsluha jQuery událostí a export `globalThis.PMPodhozy`. |
 | `pm-podhozy.js` | Výsledný spojený skript v kořeni repozitáře připravený k okamžitému načtení ve Forge Hammeru (generovaný ze `src/*.js` a `bundle.json`). |
@@ -85,6 +87,10 @@ Zásuvný modul pro **Forge Hammer** (Forge of Empires) pro výpočet 100% jist�
 ## 5. Deník změn a náměty do budoucna (TODO)
 
 ### Poslední stav (2026-12-24)
+- **Podpora dávkového vkládání více VB najednou (2 až 12 budov pod sebou) v cechovních vláknech (`src/05a1b-guild-chat-batch.js`, `src/05a2-guild-chat-parser.js`, `src/05a3-guild-chat-resolver.js`):**
+  - Sousední přílohy VB od téhož majitele se spojují do jedné dávky (`📦 Dávka 1/2` … `📦 Dávka 6/6` v `.pm-guild-chat-bar`), takže nabídka majitele napsaná pod poslední budovou (např. `2x vše`, `6x 1-4`, `vše`, `1-5`) platí pro všechny budovy v dávce a není odříznuta následující přílohou.
+  - Bezpečné odfiltrování celých násobků počtu budov (`2x`, `3x`, `6x`, `2×`) od čísel pozic, podpora hromadných zápisů (`2x 1`, `6x 1`, `všude 1`, `oboje 2`), zápisů podle českých názvů a zkratek budov (`ck 1, lo 2`, `ao`, `cdm`, `ta`, `hh`, `arc`, `diovka`, `alca` aj.), pořadových seznamů i postupných jednotlivých zápisů více hráčů (`1`, `1`…) s párováním proti skutečně drženým/uloženým pozicím v budovách dávky.
+  - Všech 13 modulů `src/*.js` (každý pod 420 řádky) i spojený `pm-podhozy.js` (4 067 řádků) ověřeny přes `node --check` a 32 simulačních testů na Node 24.
 - **Napojení cechovních vláken na Cechovní nához (`src/05a-guild-chat-state.js`, `src/05a2-guild-chat-parser.js`):**
   - Aktivní **výhradně u vláken z kategorie `Cech`** (nikdy u společenských, oficiálních ani soukromých 1-na-1 zpráv) a **pouze v režimu `🛡️ Cechovní nához`** (`boxMode === 'guild'`, nikdy u vlastního pojištění, hvězdičkových `★` hráčů mimo cech ani podhozů).
   - V záhlaví `#pm-guild-box` přibyl kompaktní řádek `.pm-guild-chat-bar` s názvem cechovního vlákna, rozsahem vypsaných pozic majitele (`Vypsáno: 1–5`), vlastní zapsanou pozicí (`🎯 Ty: P1`) a varováním na pozice zamluvené v chatu jiným spoluhráčem, který ještě nedokončil vklad (`⚠️ P2: Behemontus`), včetně živého příjmu WebSocket zpráv `ConversationService.getNewMessage` i po zavření okna zpráv.
