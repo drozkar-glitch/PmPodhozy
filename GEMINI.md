@@ -6,6 +6,7 @@ Zásuvný modul pro **Forge Hammer** (Forge of Empires) pro výpočet 100% jist�
 - **Režim ve Staviteli Aplikací:** `js_bundle` (`📜 JS Skript / Doplněk`)
 - **Zdroj pravdy:** konfigurace `bundle.json` + dílčí moduly `src/*.js`
 - **Spojený výstupní soubor:** `pm-podhozy.js` (automaticky obalený IIFE s pojistkou `globalThis.__PM_PODHOZY_LOADED__`)
+- **Pravidlo prostředí:** Složka **`D:\ForgeHammer`** (`[JEN ČÍST] ForgeHammer`) je přísně jen pro čtení — nikdy do ní z VS Code ani AI skriptů nezapisovat napřímo; změny se publikují pouze přes tento repozitář na GitHub.
 
 ---
 
