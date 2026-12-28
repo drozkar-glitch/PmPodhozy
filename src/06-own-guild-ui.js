@@ -333,6 +333,11 @@
 			setTimeout(refreshActiveBoxInPlace, 110);
 		});
 
+		$(document).off('click.pmLockPlace').on('click.pmLockPlace', '#OwnPartBox td.lockablePlace, #OwnPartBox td.lockedPlace', function () {
+			scheduleActiveBoxRefresh(25);
+			setTimeout(refreshActiveBoxInPlace, 90);
+		});
+
 		$(document).off('click.pmOtherTips').on('click.pmOtherTips', '#OwnPartBox .pm-other-tips-bar', function (e) {
 			e.preventDefault(); e.stopPropagation(); openOrUpdateOverviewWindow();
 		});

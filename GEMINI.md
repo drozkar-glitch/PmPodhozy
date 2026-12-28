@@ -86,7 +86,13 @@ Zásuvný modul pro **Forge Hammer** (Forge of Empires) pro výpočet 100% jist�
 
 ## 5. Deník změn a náměty do budoucna (TODO)
 
-### Poslední stav (2026-12-24)
+### Poslední stav (2026-12-28)
+- **Propojení ručního zamykání pozic v Kalkulačce VB (`Parts.LockedMaezens` z Forge Hammeru 1.14+/1.15+) s Pojištěním i Cechovním náhozem (`src/05-own-guild-calc.js`, `src/05b-guild-ally-solver.js`, `src/06-own-guild-ui.js`):**
+  - Přidáno živé čtení `Parts.LockedMaezens[Parts.GetLockKey()]` i `td.lockedPlace` v `#OwnPartTable` při kliknutí na číslo pozice `1–7` v tabulce Kalkulačky VB.
+  - U pojištění vlastní VB (`#pm-own-box`) bere uzamčený nižší vklad (např. `1,9×`) jako obsazenou pozici, pojistí jeho skutečnou výši proti přehození a plynule přejde na pojištění další volné pozice (`P2+`).
+  - U cechovního a spojeneckého náhozu (`#pm-guild-box`) označí ručně uzamčenou pozici jako obsazenou a zastropuje nižší pozice pod jejím vkladem.
+
+### Předchozí stav (2026-12-24)
 - **Zobrazení vlastního jména u pozice v dávce i po nahození a podpora `2x1` bez mezery (`src/05a-guild-chat-state.js`, `src/05a1b-guild-chat-batch.js`, `src/05a2-guild-chat-parser.js`, `src/05a3-guild-chat-resolver.js`, `src/05b-guild-ally-solver.js`, `src/06-own-guild-ui.js`):**
   - Opraveno čtení násobků bez mezery za `x` (`2x1`, `2x2`, `2xp1`, `2*1`, `6x1`, `6x1-4`, `2xvše`) a deduplikace čerstvě odeslané zprávy (`ConversationService.sendMessage` + `getNewMessage` bez číselného `id`).
   - V horní liště chatu i přímo v řádku pozice se nyní vypisuje skutečné jméno hráče (`🎯 StrongBow: P1`, `🎯 V chatu: StrongBow`) a zůstává viditelné i po vložení bodů (`Držíš`).

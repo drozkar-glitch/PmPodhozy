@@ -1928,11 +1928,52 @@
 		return out;
 	}
 
-	function computeOwnGbInsuranceState(activeSlots, extInvestors, targetFp, minAcceptFp, slotPctMap, actualRemaining, isGold, goldCfg, copperCfg, useOwnTable, targetMult, tolMult) {
+	function getHammerLockedPlacesSet(ownerId, entityId, curLevel) {
+		const out = new Set();
+		try {
+			if (typeof Parts !== 'undefined' && Parts && Parts.LockedMaezens) {
+				const keysToTry = [];
+				if (typeof Parts.GetLockKey === 'function') {
+					const lk = Parts.GetLockKey();
+					if (lk) keysToTry.push(lk);
+				}
+				if (ownerId && entityId) {
+					keysToTry.push(`${ownerId}_${entityId}_${curLevel + 1}`);
+					keysToTry.push(`${ownerId}_${entityId}_${curLevel}`);
+				}
+				for (const k of keysToTry) {
+					const arr = Parts.LockedMaezens[k];
+					if (Array.isArray(arr)) {
+						for (const idx of arr) {
+							const p = parseInt(idx, 10) + 1;
+							if (!Number.isNaN(p) && p >= 1 && p <= 9) out.add(p);
+						}
+						break;
+					}
+				}
+			}
+		} catch (_) {}
+		const $tbl = $('#OwnPartBoxBody #OwnPartTable');
+		if ($tbl.length > 0 && typeof $tbl.find === 'function') {
+			const $locked = $tbl.find('td.lockedPlace');
+			if ($locked && typeof $locked.each === 'function') {
+				$locked.each(function () {
+					const m = /^([1-9])(?:\.|\s|$)/.exec($(this).text().trim());
+					if (m) out.add(parseInt(m[1], 10));
+				});
+			}
+		}
+		return out;
+	}
+
+	function computeOwnGbInsuranceState(activeSlots, extInvestors, targetFp, minAcceptFp, slotPctMap, actualRemaining, isGold, goldCfg, copperCfg, useOwnTable, targetMult, tolMult, baseRewardsByPlace, hammerLockedPlaces) {
 		const slotOccupant = {};
 		let invIdx = 0;
 		for (const p of activeSlots) {
-			if (invIdx < extInvestors.length && minAcceptFp[p] > 0 && extInvestors[invIdx].fp >= minAcceptFp[p]) {
+			const candInv = invIdx < extInvestors.length ? extInvestors[invIdx] : null;
+			const baseMin = baseRewardsByPlace ? (baseRewardsByPlace[p] || 0) : 0;
+			const manualLock = Boolean(hammerLockedPlaces && hammerLockedPlaces.has(p) && candInv && baseMin > 0 && candInv.fp >= baseMin);
+			if (candInv && ((minAcceptFp[p] > 0 && candInv.fp >= minAcceptFp[p]) || manualLock)) {
 				slotOccupant[p] = extInvestors[invIdx++];
 			} else {
 				slotOccupant[p] = null;
@@ -3383,7 +3424,8 @@
 		const {
 			boxMode, rel, ownerId, ownerName, entity, curLevel, isGold, slotsCount, goldCfg, copperCfg,
 			shownMult, tolMult, activeSlots, baseRewardsByPlace, targetFp, minAcceptFp,
-			investedSum, totalFP, actualRemaining, selfContribution, selfOrderPos, extInvestors, otherInvestors
+			investedSum, totalFP, actualRemaining, selfContribution, selfOrderPos, extInvestors, otherInvestors,
+			hammerLockedPlaces
 		} = ctx;
 
 		const remainingWithoutSelf = actualRemaining + selfContribution;
@@ -3401,11 +3443,14 @@
 		const slotHolder = {};
 		let eIdx = 0;
 		let myHeldSlot = null;
+		let myHeldManualLock = false;
 		for (const p of activeSlots) {
 			slotHolder[p] = null;
+			const baseMin = baseRewardsByPlace[p] || 0;
 			while (eIdx < extInvestors.length) {
 				const cand = extInvestors[eIdx];
 				const lockedHere = isExtLockedAtIdx(eIdx);
+				const manualLockHere = Boolean(hammerLockedPlaces && hammerLockedPlaces.has(p) && baseMin > 0 && cand.fp >= baseMin);
 				const claimedHigherSlot = (!cand.isSelf && claimedPlacesByPid && cand.playerId > 0)
 					? (claimedPlacesByPid.get(cand.playerId) || 0)
 					: 0;
@@ -3413,6 +3458,7 @@
 					claimedHigherSlot > 0 &&
 					claimedHigherSlot < p &&
 					!lockedHere &&
+					!manualLockHere &&
 					minAcceptFp[claimedHigherSlot] > 0 &&
 					cand.fp < minAcceptFp[claimedHigherSlot]
 				);
@@ -3420,9 +3466,12 @@
 					eIdx++;
 					continue;
 				}
-				if (cand.fp >= minAcceptFp[p] || lockedHere) {
+				if (cand.fp >= minAcceptFp[p] || lockedHere || manualLockHere) {
 					slotHolder[p] = cand;
-					if (cand.isSelf) myHeldSlot = p;
+					if (cand.isSelf) {
+						myHeldSlot = p;
+						if (manualLockHere) myHeldManualLock = true;
+					}
 					eIdx++;
 				}
 				break;
@@ -3484,6 +3533,7 @@
 		);
 		const selfFullyDone = Boolean(
 			myHeldSlot !== null && (
+				myHeldManualLock ||
 				selfContribution >= targetFp[myHeldSlot] ||
 				(boxMode === 'ally' && selfContribution >= minAcceptFp[myHeldSlot]) ||
 				(myHeldAlreadyLocked && (!fullTopUpFits || boxMode === 'ally' || selfContribution >= minAcceptFp[myHeldSlot]))
@@ -3762,14 +3812,16 @@
 		extInvestors.sort((a, b) => (b.fp - a.fp) || (a.orderPos - b.orderPos));
 		otherInvestors.sort((a, b) => (b.fp - a.fp) || (a.orderPos - b.orderPos));
 		const actualRemaining = Math.max(0, totalFP - investedSum);
+		const hammerLockedPlaces = getHammerLockedPlacesSet(ownerId, entity.id, curLevel);
 
 		if (isOwnGb) {
-			return computeOwnGbInsuranceState(activeSlots, extInvestors, targetFp, minAcceptFp, slotPctMap, actualRemaining, isGold, goldCfg, copperCfg, useTable, fallbackMult, tolMult);
+			return computeOwnGbInsuranceState(activeSlots, extInvestors, targetFp, minAcceptFp, slotPctMap, actualRemaining, isGold, goldCfg, copperCfg, useTable, fallbackMult, tolMult, baseRewardsByPlace, hammerLockedPlaces);
 		}
 		return computeGuildOrAllyState({
 			boxMode, rel, ownerId, ownerName, entity, curLevel, isGold, slotsCount, goldCfg, copperCfg,
 			shownMult, tolMult, activeSlots, baseRewardsByPlace, targetFp, minAcceptFp,
-			investedSum, totalFP, actualRemaining, selfContribution, selfOrderPos, extInvestors, otherInvestors
+			investedSum, totalFP, actualRemaining, selfContribution, selfOrderPos, extInvestors, otherInvestors,
+			hammerLockedPlaces
 		});
 	}
 
@@ -4104,6 +4156,11 @@
 			if (/^\d+(?:[.,]\d+)?\s*%$/.test(txt)) switchActiveGbToTableMode(true);
 			scheduleActiveBoxRefresh(25);
 			setTimeout(refreshActiveBoxInPlace, 110);
+		});
+
+		$(document).off('click.pmLockPlace').on('click.pmLockPlace', '#OwnPartBox td.lockablePlace, #OwnPartBox td.lockedPlace', function () {
+			scheduleActiveBoxRefresh(25);
+			setTimeout(refreshActiveBoxInPlace, 90);
 		});
 
 		$(document).off('click.pmOtherTips').on('click.pmOtherTips', '#OwnPartBox .pm-other-tips-bar', function (e) {

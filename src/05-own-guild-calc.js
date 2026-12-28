@@ -167,11 +167,52 @@
 		return out;
 	}
 
-	function computeOwnGbInsuranceState(activeSlots, extInvestors, targetFp, minAcceptFp, slotPctMap, actualRemaining, isGold, goldCfg, copperCfg, useOwnTable, targetMult, tolMult) {
+	function getHammerLockedPlacesSet(ownerId, entityId, curLevel) {
+		const out = new Set();
+		try {
+			if (typeof Parts !== 'undefined' && Parts && Parts.LockedMaezens) {
+				const keysToTry = [];
+				if (typeof Parts.GetLockKey === 'function') {
+					const lk = Parts.GetLockKey();
+					if (lk) keysToTry.push(lk);
+				}
+				if (ownerId && entityId) {
+					keysToTry.push(`${ownerId}_${entityId}_${curLevel + 1}`);
+					keysToTry.push(`${ownerId}_${entityId}_${curLevel}`);
+				}
+				for (const k of keysToTry) {
+					const arr = Parts.LockedMaezens[k];
+					if (Array.isArray(arr)) {
+						for (const idx of arr) {
+							const p = parseInt(idx, 10) + 1;
+							if (!Number.isNaN(p) && p >= 1 && p <= 9) out.add(p);
+						}
+						break;
+					}
+				}
+			}
+		} catch (_) {}
+		const $tbl = $('#OwnPartBoxBody #OwnPartTable');
+		if ($tbl.length > 0 && typeof $tbl.find === 'function') {
+			const $locked = $tbl.find('td.lockedPlace');
+			if ($locked && typeof $locked.each === 'function') {
+				$locked.each(function () {
+					const m = /^([1-9])(?:\.|\s|$)/.exec($(this).text().trim());
+					if (m) out.add(parseInt(m[1], 10));
+				});
+			}
+		}
+		return out;
+	}
+
+	function computeOwnGbInsuranceState(activeSlots, extInvestors, targetFp, minAcceptFp, slotPctMap, actualRemaining, isGold, goldCfg, copperCfg, useOwnTable, targetMult, tolMult, baseRewardsByPlace, hammerLockedPlaces) {
 		const slotOccupant = {};
 		let invIdx = 0;
 		for (const p of activeSlots) {
-			if (invIdx < extInvestors.length && minAcceptFp[p] > 0 && extInvestors[invIdx].fp >= minAcceptFp[p]) {
+			const candInv = invIdx < extInvestors.length ? extInvestors[invIdx] : null;
+			const baseMin = baseRewardsByPlace ? (baseRewardsByPlace[p] || 0) : 0;
+			const manualLock = Boolean(hammerLockedPlaces && hammerLockedPlaces.has(p) && candInv && baseMin > 0 && candInv.fp >= baseMin);
+			if (candInv && ((minAcceptFp[p] > 0 && candInv.fp >= minAcceptFp[p]) || manualLock)) {
 				slotOccupant[p] = extInvestors[invIdx++];
 			} else {
 				slotOccupant[p] = null;

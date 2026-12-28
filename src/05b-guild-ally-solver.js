@@ -25,7 +25,8 @@
 		const {
 			boxMode, rel, ownerId, ownerName, entity, curLevel, isGold, slotsCount, goldCfg, copperCfg,
 			shownMult, tolMult, activeSlots, baseRewardsByPlace, targetFp, minAcceptFp,
-			investedSum, totalFP, actualRemaining, selfContribution, selfOrderPos, extInvestors, otherInvestors
+			investedSum, totalFP, actualRemaining, selfContribution, selfOrderPos, extInvestors, otherInvestors,
+			hammerLockedPlaces
 		} = ctx;
 
 		const remainingWithoutSelf = actualRemaining + selfContribution;
@@ -43,11 +44,14 @@
 		const slotHolder = {};
 		let eIdx = 0;
 		let myHeldSlot = null;
+		let myHeldManualLock = false;
 		for (const p of activeSlots) {
 			slotHolder[p] = null;
+			const baseMin = baseRewardsByPlace[p] || 0;
 			while (eIdx < extInvestors.length) {
 				const cand = extInvestors[eIdx];
 				const lockedHere = isExtLockedAtIdx(eIdx);
+				const manualLockHere = Boolean(hammerLockedPlaces && hammerLockedPlaces.has(p) && baseMin > 0 && cand.fp >= baseMin);
 				const claimedHigherSlot = (!cand.isSelf && claimedPlacesByPid && cand.playerId > 0)
 					? (claimedPlacesByPid.get(cand.playerId) || 0)
 					: 0;
@@ -55,6 +59,7 @@
 					claimedHigherSlot > 0 &&
 					claimedHigherSlot < p &&
 					!lockedHere &&
+					!manualLockHere &&
 					minAcceptFp[claimedHigherSlot] > 0 &&
 					cand.fp < minAcceptFp[claimedHigherSlot]
 				);
@@ -62,9 +67,12 @@
 					eIdx++;
 					continue;
 				}
-				if (cand.fp >= minAcceptFp[p] || lockedHere) {
+				if (cand.fp >= minAcceptFp[p] || lockedHere || manualLockHere) {
 					slotHolder[p] = cand;
-					if (cand.isSelf) myHeldSlot = p;
+					if (cand.isSelf) {
+						myHeldSlot = p;
+						if (manualLockHere) myHeldManualLock = true;
+					}
 					eIdx++;
 				}
 				break;
@@ -126,6 +134,7 @@
 		);
 		const selfFullyDone = Boolean(
 			myHeldSlot !== null && (
+				myHeldManualLock ||
 				selfContribution >= targetFp[myHeldSlot] ||
 				(boxMode === 'ally' && selfContribution >= minAcceptFp[myHeldSlot]) ||
 				(myHeldAlreadyLocked && (!fullTopUpFits || boxMode === 'ally' || selfContribution >= minAcceptFp[myHeldSlot]))
@@ -404,13 +413,15 @@
 		extInvestors.sort((a, b) => (b.fp - a.fp) || (a.orderPos - b.orderPos));
 		otherInvestors.sort((a, b) => (b.fp - a.fp) || (a.orderPos - b.orderPos));
 		const actualRemaining = Math.max(0, totalFP - investedSum);
+		const hammerLockedPlaces = getHammerLockedPlacesSet(ownerId, entity.id, curLevel);
 
 		if (isOwnGb) {
-			return computeOwnGbInsuranceState(activeSlots, extInvestors, targetFp, minAcceptFp, slotPctMap, actualRemaining, isGold, goldCfg, copperCfg, useTable, fallbackMult, tolMult);
+			return computeOwnGbInsuranceState(activeSlots, extInvestors, targetFp, minAcceptFp, slotPctMap, actualRemaining, isGold, goldCfg, copperCfg, useTable, fallbackMult, tolMult, baseRewardsByPlace, hammerLockedPlaces);
 		}
 		return computeGuildOrAllyState({
 			boxMode, rel, ownerId, ownerName, entity, curLevel, isGold, slotsCount, goldCfg, copperCfg,
 			shownMult, tolMult, activeSlots, baseRewardsByPlace, targetFp, minAcceptFp,
-			investedSum, totalFP, actualRemaining, selfContribution, selfOrderPos, extInvestors, otherInvestors
+			investedSum, totalFP, actualRemaining, selfContribution, selfOrderPos, extInvestors, otherInvestors,
+			hammerLockedPlaces
 		});
 	}
