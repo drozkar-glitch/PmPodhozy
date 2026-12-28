@@ -99,10 +99,12 @@
 
 			if (isExactUnchanged) {
 				if (snap.selfFp > 0 && snap.selfPlace !== null) {
+					const curHeldPl = liveSelfPlace || snap.selfPlace;
+					const exactLck = snap.lockedPlace !== null && snap.lockedPlace === curHeldPl;
 					heldRows.push({
 						entityId: r.entityId, buildingName: r.buildingName, isGold, level, targetLevel,
 						currentProgress: curProg, maxProgress: maxProg, remainingFp,
-						heldPlace: liveSelfPlace || snap.selfPlace, isLocked: snap.lockedPlace !== null,
+						heldPlace: curHeldPl, isLocked: exactLck, minLockedPlace: snap.lockedPlace,
 						selfFp: snap.selfFp, heldProfit: snap.heldProfit || 0, needsRecheck: false, deltaFp: 0, rankDropped: false
 					});
 				}
@@ -123,7 +125,7 @@
 						entityId: r.entityId, buildingName: r.buildingName, isGold, level, targetLevel,
 						currentProgress: curProg, maxProgress: maxProg, remainingFp,
 						checkState: 'VERIFIED_OPEN', placesLabel, minLock: best.topUp, bestProfit: best.netProfit,
-						spotLines: qualifyingSnapSnipes.map(s => `P${s.place}: z\u00e1mek ${FH.HTML.Format(s.topUp)} BV (\u010dist\u00fd +${FH.HTML.Format(s.netProfit)} BV)`)
+						spotLines: qualifyingSnapSnipes.map(s => `P${s.place}: z\u00e1mek ${FH.HTML.Format(s.topUp)} BV (\u010dist\u00fd +${FH.HTML.Format(s.netProfit)} BV)${s.levelsGb || s.topUp >= remainingFp ? ' \u26A0\uFE0F zav\u0159e VB' : ''}`)
 					});
 					alertKeys.push(`V_${r.entityId}_${level}_${best.topUp}`);
 				} else if (!(snap.selfFp > 0 && snap.selfPlace !== null)) {
@@ -136,12 +138,16 @@
 			}
 
 			const lockedPlaceNow = (isSameLevel && snap) ? snap.lockedPlace : null;
-			if (lockedPlaceNow !== null) {
+			const curHeldNow = liveSelfPlace || (isSameLevel && snap ? snap.selfPlace : null);
+			const exactLockedAfterChange = Boolean(lockedPlaceNow !== null && (curHeldNow === null || curHeldNow >= lockedPlaceNow));
+			if (lockedPlaceNow !== null && exactLockedAfterChange) {
+				const effPl = lockedPlaceNow;
+				const effProf = (snap.lockedProfit !== undefined && effPl === snap.lockedPlace) ? snap.lockedProfit : (snap.heldProfit || 0);
 				heldRows.push({
 					entityId: r.entityId, buildingName: r.buildingName, isGold, level, targetLevel,
 					currentProgress: curProg, maxProgress: maxProg, remainingFp,
-					heldPlace: lockedPlaceNow, isLocked: true, selfFp: snap.selfFp,
-					heldProfit: snap.heldProfit || 0, needsRecheck: false, deltaFp, rankDropped: false
+					heldPlace: effPl, isLocked: true, minLockedPlace: lockedPlaceNow, selfFp: snap.selfFp,
+					heldProfit: effProf, needsRecheck: false, deltaFp, rankDropped: false
 				});
 				if (lockedPlaceNow === 1) continue;
 			} else if (hasSelfInGb) {
@@ -151,7 +157,7 @@
 				heldRows.push({
 					entityId: r.entityId, buildingName: r.buildingName, isGold, level, targetLevel,
 					currentProgress: curProg, maxProgress: maxProg, remainingFp,
-					heldPlace: liveSelfPlace, isLocked: false, selfFp: knownSelfFp,
+					heldPlace: liveSelfPlace, isLocked: false, minLockedPlace: lockedPlaceNow, selfFp: knownSelfFp,
 					heldProfit: estProfit, needsRecheck: true, deltaFp, rankDropped
 				});
 			}
@@ -168,25 +174,20 @@
 				const gross = grossRewards[idx] || 0;
 				if (gross <= 0) continue;
 
-				if (!isSameLevel && idx > 0) {
-					const minP1 = Math.max(1, Math.ceil(remainingFp / 2));
-					if (curProg < idx * minP1) continue;
-				}
-
-				let safeTotal = solveBestCaseLockTotal(place, remWithoutSelf, knownSelfFp, knownCompFps);
+				const safeTotal = solveBestCaseLockTotal(place, remWithoutSelf, knownSelfFp, knownCompFps);
 				if (safeTotal === null) continue;
-				if (!isSameLevel && idx > 0) safeTotal = Math.max(safeTotal, Math.ceil(remainingFp / 2));
 				if (prevLockTotal !== null && safeTotal === prevLockTotal) continue;
 				prevLockTotal = safeTotal;
 
 				const topUp = Math.max(0, safeTotal - knownSelfFp);
 				const maxProfit = gross - safeTotal;
+				const levelsWarn = topUp >= remainingFp ? ' \u26A0\uFE0F zav\u0159e VB' : '';
 
-				if (hasSelfInGb && lockedPlaceNow === null && liveSelfPlace === place && maxProfit >= 0) {
-					selfLockOption = { place, topUp, safeTotal, maxProfit };
+				if (hasSelfInGb && !exactLockedAfterChange && liveSelfPlace === place && maxProfit >= 0) {
+					selfLockOption = { place, topUp, safeTotal, maxProfit, levelsWarn };
 				}
 				if (topUp > 0 && meetsOverviewThreshold(safeTotal, maxProfit, minFp, minPct)) {
-					viableSpots.push({ place, minLock: topUp, safeTotal, maxProfit });
+					viableSpots.push({ place, minLock: topUp, safeTotal, maxProfit, levelsWarn });
 				}
 			}
 
@@ -202,9 +203,9 @@
 					isMultiPlace: viableSpots.length > 1, placesLabel,
 					minLock: viableSpots[0].minLock, bestProfit: viableSpots[0].maxProfit,
 					spotLines: viableSpots.slice(0, 3).map(v =>
-						knownSelfFp > 0
+						(knownSelfFp > 0
 							? `P${v.place}: doplatek od ${FH.HTML.Format(v.minLock)} BV (a\u017e +${FH.HTML.Format(v.maxProfit)} BV)`
-							: `P${v.place}: od ${FH.HTML.Format(v.minLock)} BV (a\u017e +${FH.HTML.Format(v.maxProfit)} BV)`
+							: `P${v.place}: od ${FH.HTML.Format(v.minLock)} BV (a\u017e +${FH.HTML.Format(v.maxProfit)} BV)`) + v.levelsWarn
 					)
 				});
 				alertKeys.push(`C_${r.entityId}_${level}_${curProg}`);

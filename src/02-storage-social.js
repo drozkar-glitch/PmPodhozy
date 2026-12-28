@@ -147,12 +147,12 @@
 			if (p.is_friend === true || listHint === 'friend') prev.isFriend = true;
 			else if (p.is_friend === false) prev.isFriend = false;
 			if (p.is_guild_member === true || listHint === 'guild') { prev.isGuildMember = true; guildMemberIds.add(pid); }
-			else if (p.is_guild_member === false) { prev.isGuildMember = false; guildMemberIds.delete(pid); }
+			else if (p.is_guild_member === false) { prev.isGuildMember = false; guildMemberIds.delete(pid); if (typeof guildChatParticipantIds !== 'undefined') guildChatParticipantIds.delete(pid); }
 		} else if (sourceMode === 'overview') {
 			if (p.is_neighbor === true) prev.isNeighbor = true;
 			if (p.is_friend === true) prev.isFriend = true;
 			if (p.is_guild_member === true) { prev.isGuildMember = true; guildMemberIds.add(pid); }
-			else if (p.is_guild_member === false && prev.isGuildMember !== true) prev.isGuildMember = false;
+			else if (p.is_guild_member === false && prev.isGuildMember !== true) { prev.isGuildMember = false; if (typeof guildChatParticipantIds !== 'undefined') guildChatParticipantIds.delete(pid); }
 		} else {
 			if (p.is_neighbor === true) prev.isNeighbor = true;
 			if (p.is_friend === true) prev.isFriend = true;
@@ -226,7 +226,7 @@
 		scheduleSaveSocialCache();
 	}
 
-	function evaluateOwnerRelation(ownerId) {
+	function evaluateOwnerRelation(ownerId, allowOpenGbFallback) {
 		const pid = parseInt(ownerId, 10);
 		if (!pid || pid === FH.Player?.ID) return { allowed: false, reason: 'self' };
 		syncPlayerFromFHDict(pid);
@@ -244,20 +244,25 @@
 		const knownClanName = String(metaEntry?.clanName || dictEntry?.ClanName || '').trim();
 		if (myClanName && knownClanName && knownClanName.toLowerCase() === myClanName.toLowerCase()) return { allowed: false, reason: 'guild' };
 
+		const differentClanNameConfirmed = Boolean(myClanName && knownClanName && knownClanName.toLowerCase() !== myClanName.toLowerCase());
+		const differentClanIdConfirmed = Boolean(activeGuildId > 0 && knownClanId !== null && !Number.isNaN(knownClanId) && knownClanId > 0 && knownClanId !== activeGuildId);
 		const explicitNotInGuild = (dictEntry?.IsGuildMember === false) || (metaEntry?.isGuildMember === false);
+
+		if (dictEntry?.IsGuildMember !== false && !differentClanNameConfirmed && !differentClanIdConfirmed && typeof guildChatParticipantIds !== 'undefined' && guildChatParticipantIds.has(pid)) {
+			return { allowed: false, reason: 'guild_cached' };
+		}
 		if (!explicitNotInGuild && guildMemberIds.has(pid)) return { allowed: false, reason: 'guild_cached' };
 
 		const isFav = isFavoritePlayer(pid);
 		const isNeighbor = (dictEntry?.IsNeighbor === true) || (metaEntry?.isNeighbor === true);
 		const isFriend = (dictEntry?.IsFriend === true) || (metaEntry?.isFriend === true);
-		if (!isFav && !isNeighbor && !isFriend) return { allowed: false, reason: 'not_neighbor_or_friend' };
+		if (!isFav && !isNeighbor && !isFriend && !allowOpenGbFallback) return { allowed: false, reason: 'not_neighbor_or_friend' };
 
-		const differentClanNameConfirmed = Boolean(myClanName && knownClanName && knownClanName.toLowerCase() !== myClanName.toLowerCase());
 		const differentClanConfirmed = activeGuildId === 0 || explicitNotInGuild ||
 			(knownClanId !== null && !Number.isNaN(knownClanId) && knownClanId !== activeGuildId) ||
 			differentClanNameConfirmed || ((FH.Players?.GuildUpdated === true || guildRosterComplete) && !guildMemberIds.has(pid));
 
-		if (!differentClanConfirmed && !isFav) return { allowed: false, reason: 'guild_unverified' };
+		if (!differentClanConfirmed && !isFav && !allowOpenGbFallback) return { allowed: false, reason: 'guild_unverified' };
 
 		const playerName = metaEntry?.name || dictEntry?.PlayerName || `Hr\u00e1\u010d #${pid}`;
 		const baseRel = (isNeighbor && isFriend)
@@ -399,4 +404,26 @@
 				setTimeout(syncUi, 240);
 			}
 		});
+
+		const syncOpenEntity = (payload) => {
+			const curEnt = FH.Main?.CurrentGB?.Entity;
+			if (!curEnt) return;
+			const list = Array.isArray(payload) ? payload : (payload && typeof payload === 'object' ? [payload] : []);
+			for (const item of list) {
+				if (!item || parseInt(item.id, 10) !== parseInt(curEnt.id, 10)) continue;
+				if (item.max_level !== undefined) curEnt.max_level = item.max_level;
+				if (item.level !== undefined) curEnt.level = item.level;
+				if (item.state && typeof item.state === 'object') curEnt.state = Object.assign(curEnt.state || {}, item.state);
+				if ($('#OwnPartBoxBody').length > 0) setTimeout(renderIntoOwnPartBox, 45);
+			}
+		};
+		FH.proxy.addHandler('CityMapService', 'updateEntity', (d) => syncOpenEntity(d?.responseData));
+		FH.proxy.addHandler('CityMapService', 'reset', (d) => syncOpenEntity(d?.responseData));
+		FH.proxy.addHandler('BlueprintService', 'unlockLevel', (d) => {
+			syncOpenEntity(d?.responseData);
+			if ($('#OwnPartBoxBody').length > 0) setTimeout(renderIntoOwnPartBox, 60);
+		});
+		if (typeof FH.proxy.addWsHandler === 'function') {
+			FH.proxy.addWsHandler('CityMapService', 'updateEntity', (d) => syncOpenEntity(d?.responseData));
+		}
 	}

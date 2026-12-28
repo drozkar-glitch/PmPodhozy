@@ -51,7 +51,10 @@
 			const maxProg = parseInt(x.state?.forge_points_for_level_up ?? x.state?.max_progress, 10) || fallbackMax;
 			const connected = x.connected !== undefined && x.connected !== 0 && x.connected !== false;
 			const unlockedOk = !(maxLevel > 0 && level >= maxLevel && curProg === 0);
-			const tierRaw = (x.currentTier && typeof x.currentTier === 'object') ? x.currentTier.value : (x.tier || '');
+			let tierRaw = (x.currentTier && typeof x.currentTier === 'object') ? x.currentTier.value : (x.tier || '');
+			if (!tierRaw && level > 100 && cityEntityId && canBuildingHaveGoldTier(cityEntityId)) {
+				tierRaw = Array.isArray(x.bonuses) ? (x.bonuses.length > 0 ? 'gold' : 'copper') : 'gold';
+			}
 
 			return {
 				entityId, cityEntityId, buildingName: resolveBuildingName(cityEntityId, x.name),
@@ -140,10 +143,11 @@
 				const rowCls = hr.needsRecheck ? 'pm-ov-row held-warn' : 'pm-ov-row held';
 				const plTxt = hr.heldPlace ? `P${hr.heldPlace}` : 'N\u00e1hoz';
 				const fpTxt = hr.selfFp > 0 ? ` (${FH.HTML.Format(hr.selfFp)} BV)` : '';
-				let secTxt = hr.isLocked ? '100% jist\u00e9' : 'aktivn\u00ed vklad';
+				let secTxt = hr.isLocked ? '100% jist\u00e9' : (hr.minLockedPlace ? `ji\u0161t\u011bno min. P${hr.minLockedPlace}` : 'aktivn\u00ed vklad');
 				if (hr.needsRecheck) {
 					const dStr = hr.deltaFp > 0 ? ` (+${FH.HTML.Format(hr.deltaFp)} BV v budov\u011b)` : '';
-					secTxt = hr.rankDropped ? `\u26A0\uFE0F p\u0159ehozeno${dStr} \u2014 zkontroluj!` : `nepoji\u0161t\u011bno${dStr} \u2014 zkontroluj`;
+					const minNote = hr.minLockedPlace ? ` (min. P${hr.minLockedPlace} jist\u00e9)` : '';
+					secTxt = hr.rankDropped ? `\u26A0\uFE0F p\u0159ehozeno${dStr}${minNote} \u2014 zkontroluj!` : `nepoji\u0161t\u011bno${dStr}${minNote} \u2014 zkontroluj`;
 				}
 				const rightCol = hr.selfFp > 0 ? `<b class="${profCls}">${profSign}${FH.HTML.Format(hr.heldProfit)} BV</b>` : `<span style="color:#7dd3fc;font-weight:700;">${plTxt}</span>`;
 				h.push(`<div class="${rowCls}"><div><b>${hr.isLocked ? '\u2705' : (hr.needsRecheck ? '\uD83D\uDD04' : '\uD83D\uDCCD')} ${FH.HTML.escapeHtml(hr.buildingName)}</b> (${hr.level}\u2192${hr.targetLevel})<br><small>${plTxt}${fpTxt} \u00b7 ${secTxt}</small></div>${rightCol}</div>`);

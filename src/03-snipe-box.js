@@ -10,10 +10,15 @@
 			.map(r => ({ place: r.place, topUp: r.topUp, safeTotal: r.safeTotal, netProfit: r.netProfit }));
 
 		let heldProfit = 0;
+		let lockedProfit = 0;
 		if (snipeData.selfContribution > 0 && snipeData.selfCurrentPlace !== null) {
 			const myRow = snipeData.rows.find(r => r.place === snipeData.selfCurrentPlace);
 			const gross = myRow ? myRow.grossReward : 0;
 			heldProfit = gross - snipeData.selfContribution;
+			if (snipeData.alreadyLockedPlace !== null) {
+				const lockRow = snipeData.rows.find(r => r.place === snipeData.alreadyLockedPlace);
+				lockedProfit = (lockRow ? lockRow.grossReward : 0) - snipeData.selfContribution;
+			}
 		}
 
 		const key = `${ownerId}_${entityId}`;
@@ -27,9 +32,11 @@
 			selfFp: snipeData.selfContribution,
 			selfPlace: snipeData.selfCurrentPlace,
 			lockedPlace: snipeData.alreadyLockedPlace,
+			exactLocked: Boolean(snipeData.alreadyLockedPlace !== null && snipeData.alreadyLockedPlace === snipeData.selfCurrentPlace),
 			heldProfit,
+			lockedProfit,
 			compFps: Array.isArray(snipeData.competitorFps) ? snipeData.competitorFps.slice(0, 7) : [],
-			snipes: lockableProfitRows,
+			snipes: lockableProfitRows.map(r => Object.assign({}, r, { levelsGb: Boolean(snipeData.rows.find(x => x.place === r.place)?.levelsGb) })),
 			ts: Date.now()
 		};
 		saveInspectedGbs();
@@ -58,7 +65,7 @@
 		if (!entity || !Array.isArray(rankings)) return null;
 
 		const ownerId = parseInt(entity.player_id, 10);
-		const rel = evaluateOwnerRelation(ownerId);
+		const rel = evaluateOwnerRelation(ownerId, Boolean(isCurrentOpenGb));
 		if (!rel.allowed || rel.isFavorite) return null;
 
 		const curLevel = parseInt(entity.level, 10) || 0;
@@ -114,7 +121,7 @@
 			if (fp > 0) competitors.push({ fp, orderPos: idx, playerId: pid });
 		}
 
-		const recheckRel = evaluateOwnerRelation(ownerId);
+		const recheckRel = evaluateOwnerRelation(ownerId, Boolean(isCurrentOpenGb));
 		if (!recheckRel.allowed || recheckRel.isFavorite) return null;
 
 		const fallbackRewards = getBaseRewardsForLevel(entity.cityentity_id, curLevel, totalFP, isGold, slotsCount);
@@ -181,7 +188,8 @@
 			if (alreadyLockedPlace !== null && k === alreadyLockedPlace) {
 				rows.push({
 					place: k, state: 'HELD_LOCKED', baseFp, grossReward, safeTotal: selfContribution,
-					topUp: 0, netProfit: grossReward - selfContribution, meetsLimit: true, isSelfSpot: true
+					topUp: 0, netProfit: grossReward - selfContribution, meetsLimit: true,
+					isSelfSpot: selfCurrentPlace === k, exactSpotLocked: selfCurrentPlace === k
 				});
 				prevSafeTotal = selfContribution;
 				continue;
@@ -264,7 +272,7 @@
 
 	function computeSnipeData(shouldSaveSnapshot) {
 		const gb = FH.Main?.CurrentGB;
-		if (!gb || gb.isPreviousLevel || (typeof Parts !== 'undefined' && (Parts.IsPreviousLevel || Parts.IsNextLevel))) return null;
+		if (!gb || isViewingOtherGbLevel(gb, gb.Entity)) return null;
 		return computeSnipeDataForGb(gb.Entity, gb.Rankings, gb.Tier || gb.Entity?.tier, shouldSaveSnapshot, true);
 	}
 
@@ -279,7 +287,7 @@
 
 		const curGb = FH.Main?.CurrentGB;
 		if (curGb?.Entity && parseInt(curGb.Entity.id, 10) === entityId && parseInt(curGb.Entity.player_id, 10) === ownerId) {
-			if (!curGb.isPreviousLevel && !(typeof Parts !== 'undefined' && (Parts.IsPreviousLevel || Parts.IsNextLevel))) {
+			if (!isViewingOtherGbLevel(curGb, curGb.Entity)) {
 				if (!ent) ent = curGb.Entity;
 				tierHint = tierHint || curGb.Tier || curGb.Entity?.tier || '';
 				isCurMatch = true;
@@ -380,8 +388,11 @@
 		for (const row of visibleRows) {
 			if (row.state === 'HELD_LOCKED') {
 				const profCls = row.netProfit >= 0 ? 'pm-profit-pos' : 'pm-profit-neg';
+				const heldLbl = row.exactSpotLocked === false
+					? `\u2705 Ji\u0161t\u011bno min. P${row.place} (${FH.HTML.Format(row.safeTotal)})`
+					: `\u2705 Dr\u017e\u00ed\u0161 (${FH.HTML.Format(row.safeTotal)})`;
 				out.push(`<tr class="bg-blue"><td class="pm-place-cell">P${row.place}</td>` +
-					`<td class="text-center"><b>\u2705 Dr\u017e\u00ed\u0161 (${FH.HTML.Format(row.safeTotal)})</b></td>` +
+					`<td class="text-center"><b>${heldLbl}</b></td>` +
 					`<td class="text-center">${FH.HTML.Format(row.grossReward)}</td>` +
 					`<td class="text-center"><span class="pm-profit-val ${profCls}">${formatSignedFp(row.netProfit)}</span></td></tr>`);
 				continue;

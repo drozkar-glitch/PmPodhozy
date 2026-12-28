@@ -124,6 +124,8 @@
 			#pm-own-box .pm-own-action-lbl { font-size: 12.5px; font-weight: 700; color: #e2e8f0; white-space: nowrap; }
 			#pm-own-box .pm-big-copy-btn { display: inline-block; min-width: 74px; padding: 3px 11px; border-radius: 5px; font-size: 16px; font-weight: 800; background: rgba(251, 191, 36, 0.24); border: 1.5px solid rgba(251, 191, 36, 0.88); color: #fef08a; cursor: pointer; text-align: center; user-select: none; font-variant-numeric: tabular-nums; white-space: nowrap; }
 			#pm-own-box .pm-big-copy-btn:hover { background: rgba(251, 191, 36, 0.4); color: #ffffff; }
+			#pm-own-box .pm-big-copy-btn.pm-wait-copy-btn { background: rgba(148, 163, 184, 0.14); border: 1px dashed rgba(203, 213, 225, 0.5); color: #cbd5e1; font-size: 14.5px; min-width: 64px; padding: 2px 9px; }
+			#pm-own-box .pm-big-copy-btn.pm-wait-copy-btn:hover { background: rgba(251, 191, 36, 0.24); border-style: solid; border-color: rgba(251, 191, 36, 0.75); color: #fef08a; }
 			#pm-own-box .pm-big-copy-btn.copied, #pm-own-box .pm-own-nahoz-btn.copied, #pm-guild-box .pm-guild-copy.copied { background: rgba(16, 185, 129, 0.45); border-color: #34d399; color: #ffffff; }
 			.pm-gold-switch { display: inline-flex; align-items: center; gap: 3px; }
 			.pm-gold-mult-btn { padding: 2px 6px; border-radius: 4px; font-size: 11.5px; font-weight: 700; background: rgba(255, 255, 255, 0.09); border: 1px solid rgba(250, 204, 21, 0.35); color: #e2e8f0; cursor: pointer; user-select: none; white-space: nowrap; }
@@ -389,12 +391,12 @@
 			if (p.is_friend === true || listHint === 'friend') prev.isFriend = true;
 			else if (p.is_friend === false) prev.isFriend = false;
 			if (p.is_guild_member === true || listHint === 'guild') { prev.isGuildMember = true; guildMemberIds.add(pid); }
-			else if (p.is_guild_member === false) { prev.isGuildMember = false; guildMemberIds.delete(pid); }
+			else if (p.is_guild_member === false) { prev.isGuildMember = false; guildMemberIds.delete(pid); if (typeof guildChatParticipantIds !== 'undefined') guildChatParticipantIds.delete(pid); }
 		} else if (sourceMode === 'overview') {
 			if (p.is_neighbor === true) prev.isNeighbor = true;
 			if (p.is_friend === true) prev.isFriend = true;
 			if (p.is_guild_member === true) { prev.isGuildMember = true; guildMemberIds.add(pid); }
-			else if (p.is_guild_member === false && prev.isGuildMember !== true) prev.isGuildMember = false;
+			else if (p.is_guild_member === false && prev.isGuildMember !== true) { prev.isGuildMember = false; if (typeof guildChatParticipantIds !== 'undefined') guildChatParticipantIds.delete(pid); }
 		} else {
 			if (p.is_neighbor === true) prev.isNeighbor = true;
 			if (p.is_friend === true) prev.isFriend = true;
@@ -468,7 +470,7 @@
 		scheduleSaveSocialCache();
 	}
 
-	function evaluateOwnerRelation(ownerId) {
+	function evaluateOwnerRelation(ownerId, allowOpenGbFallback) {
 		const pid = parseInt(ownerId, 10);
 		if (!pid || pid === FH.Player?.ID) return { allowed: false, reason: 'self' };
 		syncPlayerFromFHDict(pid);
@@ -486,20 +488,25 @@
 		const knownClanName = String(metaEntry?.clanName || dictEntry?.ClanName || '').trim();
 		if (myClanName && knownClanName && knownClanName.toLowerCase() === myClanName.toLowerCase()) return { allowed: false, reason: 'guild' };
 
+		const differentClanNameConfirmed = Boolean(myClanName && knownClanName && knownClanName.toLowerCase() !== myClanName.toLowerCase());
+		const differentClanIdConfirmed = Boolean(activeGuildId > 0 && knownClanId !== null && !Number.isNaN(knownClanId) && knownClanId > 0 && knownClanId !== activeGuildId);
 		const explicitNotInGuild = (dictEntry?.IsGuildMember === false) || (metaEntry?.isGuildMember === false);
+
+		if (dictEntry?.IsGuildMember !== false && !differentClanNameConfirmed && !differentClanIdConfirmed && typeof guildChatParticipantIds !== 'undefined' && guildChatParticipantIds.has(pid)) {
+			return { allowed: false, reason: 'guild_cached' };
+		}
 		if (!explicitNotInGuild && guildMemberIds.has(pid)) return { allowed: false, reason: 'guild_cached' };
 
 		const isFav = isFavoritePlayer(pid);
 		const isNeighbor = (dictEntry?.IsNeighbor === true) || (metaEntry?.isNeighbor === true);
 		const isFriend = (dictEntry?.IsFriend === true) || (metaEntry?.isFriend === true);
-		if (!isFav && !isNeighbor && !isFriend) return { allowed: false, reason: 'not_neighbor_or_friend' };
+		if (!isFav && !isNeighbor && !isFriend && !allowOpenGbFallback) return { allowed: false, reason: 'not_neighbor_or_friend' };
 
-		const differentClanNameConfirmed = Boolean(myClanName && knownClanName && knownClanName.toLowerCase() !== myClanName.toLowerCase());
 		const differentClanConfirmed = activeGuildId === 0 || explicitNotInGuild ||
 			(knownClanId !== null && !Number.isNaN(knownClanId) && knownClanId !== activeGuildId) ||
 			differentClanNameConfirmed || ((FH.Players?.GuildUpdated === true || guildRosterComplete) && !guildMemberIds.has(pid));
 
-		if (!differentClanConfirmed && !isFav) return { allowed: false, reason: 'guild_unverified' };
+		if (!differentClanConfirmed && !isFav && !allowOpenGbFallback) return { allowed: false, reason: 'guild_unverified' };
 
 		const playerName = metaEntry?.name || dictEntry?.PlayerName || `Hr\u00e1\u010d #${pid}`;
 		const baseRel = (isNeighbor && isFriend)
@@ -641,6 +648,28 @@
 				setTimeout(syncUi, 240);
 			}
 		});
+
+		const syncOpenEntity = (payload) => {
+			const curEnt = FH.Main?.CurrentGB?.Entity;
+			if (!curEnt) return;
+			const list = Array.isArray(payload) ? payload : (payload && typeof payload === 'object' ? [payload] : []);
+			for (const item of list) {
+				if (!item || parseInt(item.id, 10) !== parseInt(curEnt.id, 10)) continue;
+				if (item.max_level !== undefined) curEnt.max_level = item.max_level;
+				if (item.level !== undefined) curEnt.level = item.level;
+				if (item.state && typeof item.state === 'object') curEnt.state = Object.assign(curEnt.state || {}, item.state);
+				if ($('#OwnPartBoxBody').length > 0) setTimeout(renderIntoOwnPartBox, 45);
+			}
+		};
+		FH.proxy.addHandler('CityMapService', 'updateEntity', (d) => syncOpenEntity(d?.responseData));
+		FH.proxy.addHandler('CityMapService', 'reset', (d) => syncOpenEntity(d?.responseData));
+		FH.proxy.addHandler('BlueprintService', 'unlockLevel', (d) => {
+			syncOpenEntity(d?.responseData);
+			if ($('#OwnPartBoxBody').length > 0) setTimeout(renderIntoOwnPartBox, 60);
+		});
+		if (typeof FH.proxy.addWsHandler === 'function') {
+			FH.proxy.addWsHandler('CityMapService', 'updateEntity', (d) => syncOpenEntity(d?.responseData));
+		}
 	}
 
 
@@ -735,29 +764,41 @@
 
 	function canBuildingHaveGoldTier(cityEntityId) {
 		if (!cityEntityId) return true;
-		const costs = (typeof GreatBuildings !== 'undefined') ? GreatBuildings.Levels?.[cityEntityId]?.FPCosts : null;
-		if (Array.isArray(costs)) return costs.length > 200;
+		const levelsDict = (typeof GreatBuildings !== 'undefined') ? GreatBuildings.Levels : null;
+		if (levelsDict && typeof levelsDict === 'object') {
+			const costs = levelsDict[cityEntityId]?.FPCosts;
+			return Array.isArray(costs) && costs.length > 200;
+		}
 		return true;
+	}
+
+	function isViewingOtherGbLevel(gb, entity) {
+		if (!gb || gb.isPreviousLevel) return true;
+		if (typeof Parts !== 'undefined' && Parts) {
+			if (Parts.IsPreviousLevel) return true;
+			if (Parts.IsNextLevel) {
+				const inPartsDom = typeof $ === 'function' && $('#OwnPartBoxBody #gbCosts').length > 0;
+				const entLv = parseInt(entity?.level, 10);
+				const partsLv = parseInt(Parts.Level, 10);
+				if (inPartsDom && !Number.isNaN(entLv) && !Number.isNaN(partsLv) && partsLv !== entLv) {
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	function getLiveEntityMaxLevel(entity, isOwnGb) {
+		const directMax = parseInt(entity?.max_level, 10) || 0;
+		if (isOwnGb && entity?.id !== undefined) {
+			const mapMax = parseInt(FH.Main?.CityMapData?.[entity.id]?.max_level, 10) || 0;
+			if (mapMax > directMax) return mapMax;
+		}
+		return directMax;
 	}
 
 	function isGoldTierForLevel(cityEntityId, level, tierRaw, isCurrentOpenGb, rankings) {
 		const lv = parseInt(level, 10) || 0;
-		if (isCurrentOpenGb) {
-			const $tierWrap = $('#OwnPartBoxBody #gbCosts, #OwnPartBoxBody #gbCalc');
-			if ($tierWrap.length > 0) {
-				if ($tierWrap.hasClass('gbTier-gold')) return true;
-				if ($tierWrap.hasClass('gbTier-copper')) return false;
-			}
-			try {
-				if (typeof Parts !== 'undefined' && typeof Parts.GetShownTier === 'function') {
-					return Parts.GetShownTier(0) === 'gold';
-				}
-			} catch (_) {}
-			const curTier = String(FH.Main?.CurrentGB?.Tier || '').trim().toLowerCase();
-			if (curTier === 'gold') return true;
-			if (curTier === 'copper') return false;
-		}
-
 		if (lv <= 100 || !canBuildingHaveGoldTier(cityEntityId)) return false;
 
 		if (Array.isArray(rankings)) {
@@ -776,27 +817,58 @@
 			if (sawCopperBp) return false;
 		}
 
+		if (isCurrentOpenGb) {
+			const $tierWrap = $('#OwnPartBoxBody #gbCosts, #OwnPartBoxBody #gbCalc');
+			if ($tierWrap.length > 0) {
+				if ($tierWrap.hasClass('gbTier-gold')) return true;
+				if ($tierWrap.hasClass('gbTier-copper')) return false;
+			}
+			try {
+				if (typeof Parts !== 'undefined' && typeof Parts.GetShownTier === 'function') {
+					return Parts.GetShownTier(0) === 'gold';
+				}
+			} catch (_) {}
+			const curTier = String(FH.Main?.CurrentGB?.Tier || '').trim().toLowerCase();
+			if (curTier === 'gold') return true;
+			if (curTier === 'copper') return false;
+		}
+
 		const tStr = String(tierRaw || '').trim().toLowerCase();
 		if (tStr.includes('copper')) return false;
 		if (tStr.includes('gold')) return true;
-		return false;
+		if (typeof GreatBuildings !== 'undefined' && typeof GreatBuildings.IsGoldTier === 'function' && cityEntityId) {
+			return Boolean(GreatBuildings.IsGoldTier(cityEntityId, lv));
+		}
+		return Boolean(cityEntityId);
 	}
 
 	function getSlotsCountForGb(cityEntityId, level, isGold, isCurrentOpenGb, rankings) {
 		if (isGold) return 7;
 		if (Array.isArray(rankings)) {
+			let sawAnyReward = false;
 			for (const entry of rankings) {
 				const rk = parseInt(entry?.rank, 10);
-				if (rk >= 6 && rk <= 7 && entry?.reward) {
-					const sp = parseInt(entry.reward.strategy_point_amount, 10) || 0;
-					if (sp > 0 || (Array.isArray(entry.reward.blueprintRewards) && entry.reward.blueprintRewards.length > 0)) {
-						return 7;
+				if (rk >= 1 && entry?.reward) {
+					sawAnyReward = true;
+					if (rk >= 6 && rk <= 7) {
+						const sp = parseInt(entry.reward.strategy_point_amount, 10) || 0;
+						const meds = parseInt(entry.reward.resources?.medals, 10) || 0;
+						if (sp > 0 || meds > 0 || (Array.isArray(entry.reward.blueprintRewards) && entry.reward.blueprintRewards.length > 0)) {
+							return 7;
+						}
 					}
 				}
+			}
+			if (sawAnyReward && rankings.some(e => parseInt(e?.rank, 10) === 5 && e?.reward) && !rankings.some(e => parseInt(e?.rank, 10) >= 6 && e?.reward)) {
+				return 5;
 			}
 		}
 		if (isCurrentOpenGb && typeof Parts !== 'undefined' && (Parts.MaezenSlots === 5 || Parts.MaezenSlots === 7)) {
 			return Parts.MaezenSlots;
+		}
+		const lv = parseInt(level, 10) || 0;
+		if (lv >= 100 && cityEntityId && canBuildingHaveGoldTier(cityEntityId)) {
+			return 7;
 		}
 		return 5;
 	}
@@ -837,10 +909,15 @@
 			.map(r => ({ place: r.place, topUp: r.topUp, safeTotal: r.safeTotal, netProfit: r.netProfit }));
 
 		let heldProfit = 0;
+		let lockedProfit = 0;
 		if (snipeData.selfContribution > 0 && snipeData.selfCurrentPlace !== null) {
 			const myRow = snipeData.rows.find(r => r.place === snipeData.selfCurrentPlace);
 			const gross = myRow ? myRow.grossReward : 0;
 			heldProfit = gross - snipeData.selfContribution;
+			if (snipeData.alreadyLockedPlace !== null) {
+				const lockRow = snipeData.rows.find(r => r.place === snipeData.alreadyLockedPlace);
+				lockedProfit = (lockRow ? lockRow.grossReward : 0) - snipeData.selfContribution;
+			}
 		}
 
 		const key = `${ownerId}_${entityId}`;
@@ -854,9 +931,11 @@
 			selfFp: snipeData.selfContribution,
 			selfPlace: snipeData.selfCurrentPlace,
 			lockedPlace: snipeData.alreadyLockedPlace,
+			exactLocked: Boolean(snipeData.alreadyLockedPlace !== null && snipeData.alreadyLockedPlace === snipeData.selfCurrentPlace),
 			heldProfit,
+			lockedProfit,
 			compFps: Array.isArray(snipeData.competitorFps) ? snipeData.competitorFps.slice(0, 7) : [],
-			snipes: lockableProfitRows,
+			snipes: lockableProfitRows.map(r => Object.assign({}, r, { levelsGb: Boolean(snipeData.rows.find(x => x.place === r.place)?.levelsGb) })),
 			ts: Date.now()
 		};
 		saveInspectedGbs();
@@ -885,7 +964,7 @@
 		if (!entity || !Array.isArray(rankings)) return null;
 
 		const ownerId = parseInt(entity.player_id, 10);
-		const rel = evaluateOwnerRelation(ownerId);
+		const rel = evaluateOwnerRelation(ownerId, Boolean(isCurrentOpenGb));
 		if (!rel.allowed || rel.isFavorite) return null;
 
 		const curLevel = parseInt(entity.level, 10) || 0;
@@ -941,7 +1020,7 @@
 			if (fp > 0) competitors.push({ fp, orderPos: idx, playerId: pid });
 		}
 
-		const recheckRel = evaluateOwnerRelation(ownerId);
+		const recheckRel = evaluateOwnerRelation(ownerId, Boolean(isCurrentOpenGb));
 		if (!recheckRel.allowed || recheckRel.isFavorite) return null;
 
 		const fallbackRewards = getBaseRewardsForLevel(entity.cityentity_id, curLevel, totalFP, isGold, slotsCount);
@@ -1008,7 +1087,8 @@
 			if (alreadyLockedPlace !== null && k === alreadyLockedPlace) {
 				rows.push({
 					place: k, state: 'HELD_LOCKED', baseFp, grossReward, safeTotal: selfContribution,
-					topUp: 0, netProfit: grossReward - selfContribution, meetsLimit: true, isSelfSpot: true
+					topUp: 0, netProfit: grossReward - selfContribution, meetsLimit: true,
+					isSelfSpot: selfCurrentPlace === k, exactSpotLocked: selfCurrentPlace === k
 				});
 				prevSafeTotal = selfContribution;
 				continue;
@@ -1091,7 +1171,7 @@
 
 	function computeSnipeData(shouldSaveSnapshot) {
 		const gb = FH.Main?.CurrentGB;
-		if (!gb || gb.isPreviousLevel || (typeof Parts !== 'undefined' && (Parts.IsPreviousLevel || Parts.IsNextLevel))) return null;
+		if (!gb || isViewingOtherGbLevel(gb, gb.Entity)) return null;
 		return computeSnipeDataForGb(gb.Entity, gb.Rankings, gb.Tier || gb.Entity?.tier, shouldSaveSnapshot, true);
 	}
 
@@ -1106,7 +1186,7 @@
 
 		const curGb = FH.Main?.CurrentGB;
 		if (curGb?.Entity && parseInt(curGb.Entity.id, 10) === entityId && parseInt(curGb.Entity.player_id, 10) === ownerId) {
-			if (!curGb.isPreviousLevel && !(typeof Parts !== 'undefined' && (Parts.IsPreviousLevel || Parts.IsNextLevel))) {
+			if (!isViewingOtherGbLevel(curGb, curGb.Entity)) {
 				if (!ent) ent = curGb.Entity;
 				tierHint = tierHint || curGb.Tier || curGb.Entity?.tier || '';
 				isCurMatch = true;
@@ -1207,8 +1287,11 @@
 		for (const row of visibleRows) {
 			if (row.state === 'HELD_LOCKED') {
 				const profCls = row.netProfit >= 0 ? 'pm-profit-pos' : 'pm-profit-neg';
+				const heldLbl = row.exactSpotLocked === false
+					? `\u2705 Ji\u0161t\u011bno min. P${row.place} (${FH.HTML.Format(row.safeTotal)})`
+					: `\u2705 Dr\u017e\u00ed\u0161 (${FH.HTML.Format(row.safeTotal)})`;
 				out.push(`<tr class="bg-blue"><td class="pm-place-cell">P${row.place}</td>` +
-					`<td class="text-center"><b>\u2705 Dr\u017e\u00ed\u0161 (${FH.HTML.Format(row.safeTotal)})</b></td>` +
+					`<td class="text-center"><b>${heldLbl}</b></td>` +
 					`<td class="text-center">${FH.HTML.Format(row.grossReward)}</td>` +
 					`<td class="text-center"><span class="pm-profit-val ${profCls}">${formatSignedFp(row.netProfit)}</span></td></tr>`);
 				continue;
@@ -1343,10 +1426,12 @@
 
 			if (isExactUnchanged) {
 				if (snap.selfFp > 0 && snap.selfPlace !== null) {
+					const curHeldPl = liveSelfPlace || snap.selfPlace;
+					const exactLck = snap.lockedPlace !== null && snap.lockedPlace === curHeldPl;
 					heldRows.push({
 						entityId: r.entityId, buildingName: r.buildingName, isGold, level, targetLevel,
 						currentProgress: curProg, maxProgress: maxProg, remainingFp,
-						heldPlace: liveSelfPlace || snap.selfPlace, isLocked: snap.lockedPlace !== null,
+						heldPlace: curHeldPl, isLocked: exactLck, minLockedPlace: snap.lockedPlace,
 						selfFp: snap.selfFp, heldProfit: snap.heldProfit || 0, needsRecheck: false, deltaFp: 0, rankDropped: false
 					});
 				}
@@ -1367,7 +1452,7 @@
 						entityId: r.entityId, buildingName: r.buildingName, isGold, level, targetLevel,
 						currentProgress: curProg, maxProgress: maxProg, remainingFp,
 						checkState: 'VERIFIED_OPEN', placesLabel, minLock: best.topUp, bestProfit: best.netProfit,
-						spotLines: qualifyingSnapSnipes.map(s => `P${s.place}: z\u00e1mek ${FH.HTML.Format(s.topUp)} BV (\u010dist\u00fd +${FH.HTML.Format(s.netProfit)} BV)`)
+						spotLines: qualifyingSnapSnipes.map(s => `P${s.place}: z\u00e1mek ${FH.HTML.Format(s.topUp)} BV (\u010dist\u00fd +${FH.HTML.Format(s.netProfit)} BV)${s.levelsGb || s.topUp >= remainingFp ? ' \u26A0\uFE0F zav\u0159e VB' : ''}`)
 					});
 					alertKeys.push(`V_${r.entityId}_${level}_${best.topUp}`);
 				} else if (!(snap.selfFp > 0 && snap.selfPlace !== null)) {
@@ -1380,12 +1465,16 @@
 			}
 
 			const lockedPlaceNow = (isSameLevel && snap) ? snap.lockedPlace : null;
-			if (lockedPlaceNow !== null) {
+			const curHeldNow = liveSelfPlace || (isSameLevel && snap ? snap.selfPlace : null);
+			const exactLockedAfterChange = Boolean(lockedPlaceNow !== null && (curHeldNow === null || curHeldNow >= lockedPlaceNow));
+			if (lockedPlaceNow !== null && exactLockedAfterChange) {
+				const effPl = lockedPlaceNow;
+				const effProf = (snap.lockedProfit !== undefined && effPl === snap.lockedPlace) ? snap.lockedProfit : (snap.heldProfit || 0);
 				heldRows.push({
 					entityId: r.entityId, buildingName: r.buildingName, isGold, level, targetLevel,
 					currentProgress: curProg, maxProgress: maxProg, remainingFp,
-					heldPlace: lockedPlaceNow, isLocked: true, selfFp: snap.selfFp,
-					heldProfit: snap.heldProfit || 0, needsRecheck: false, deltaFp, rankDropped: false
+					heldPlace: effPl, isLocked: true, minLockedPlace: lockedPlaceNow, selfFp: snap.selfFp,
+					heldProfit: effProf, needsRecheck: false, deltaFp, rankDropped: false
 				});
 				if (lockedPlaceNow === 1) continue;
 			} else if (hasSelfInGb) {
@@ -1395,7 +1484,7 @@
 				heldRows.push({
 					entityId: r.entityId, buildingName: r.buildingName, isGold, level, targetLevel,
 					currentProgress: curProg, maxProgress: maxProg, remainingFp,
-					heldPlace: liveSelfPlace, isLocked: false, selfFp: knownSelfFp,
+					heldPlace: liveSelfPlace, isLocked: false, minLockedPlace: lockedPlaceNow, selfFp: knownSelfFp,
 					heldProfit: estProfit, needsRecheck: true, deltaFp, rankDropped
 				});
 			}
@@ -1412,25 +1501,20 @@
 				const gross = grossRewards[idx] || 0;
 				if (gross <= 0) continue;
 
-				if (!isSameLevel && idx > 0) {
-					const minP1 = Math.max(1, Math.ceil(remainingFp / 2));
-					if (curProg < idx * minP1) continue;
-				}
-
-				let safeTotal = solveBestCaseLockTotal(place, remWithoutSelf, knownSelfFp, knownCompFps);
+				const safeTotal = solveBestCaseLockTotal(place, remWithoutSelf, knownSelfFp, knownCompFps);
 				if (safeTotal === null) continue;
-				if (!isSameLevel && idx > 0) safeTotal = Math.max(safeTotal, Math.ceil(remainingFp / 2));
 				if (prevLockTotal !== null && safeTotal === prevLockTotal) continue;
 				prevLockTotal = safeTotal;
 
 				const topUp = Math.max(0, safeTotal - knownSelfFp);
 				const maxProfit = gross - safeTotal;
+				const levelsWarn = topUp >= remainingFp ? ' \u26A0\uFE0F zav\u0159e VB' : '';
 
-				if (hasSelfInGb && lockedPlaceNow === null && liveSelfPlace === place && maxProfit >= 0) {
-					selfLockOption = { place, topUp, safeTotal, maxProfit };
+				if (hasSelfInGb && !exactLockedAfterChange && liveSelfPlace === place && maxProfit >= 0) {
+					selfLockOption = { place, topUp, safeTotal, maxProfit, levelsWarn };
 				}
 				if (topUp > 0 && meetsOverviewThreshold(safeTotal, maxProfit, minFp, minPct)) {
-					viableSpots.push({ place, minLock: topUp, safeTotal, maxProfit });
+					viableSpots.push({ place, minLock: topUp, safeTotal, maxProfit, levelsWarn });
 				}
 			}
 
@@ -1446,9 +1530,9 @@
 					isMultiPlace: viableSpots.length > 1, placesLabel,
 					minLock: viableSpots[0].minLock, bestProfit: viableSpots[0].maxProfit,
 					spotLines: viableSpots.slice(0, 3).map(v =>
-						knownSelfFp > 0
+						(knownSelfFp > 0
 							? `P${v.place}: doplatek od ${FH.HTML.Format(v.minLock)} BV (a\u017e +${FH.HTML.Format(v.maxProfit)} BV)`
-							: `P${v.place}: od ${FH.HTML.Format(v.minLock)} BV (a\u017e +${FH.HTML.Format(v.maxProfit)} BV)`
+							: `P${v.place}: od ${FH.HTML.Format(v.minLock)} BV (a\u017e +${FH.HTML.Format(v.maxProfit)} BV)`) + v.levelsWarn
 					)
 				});
 				alertKeys.push(`C_${r.entityId}_${level}_${curProg}`);
@@ -1547,7 +1631,10 @@
 			const maxProg = parseInt(x.state?.forge_points_for_level_up ?? x.state?.max_progress, 10) || fallbackMax;
 			const connected = x.connected !== undefined && x.connected !== 0 && x.connected !== false;
 			const unlockedOk = !(maxLevel > 0 && level >= maxLevel && curProg === 0);
-			const tierRaw = (x.currentTier && typeof x.currentTier === 'object') ? x.currentTier.value : (x.tier || '');
+			let tierRaw = (x.currentTier && typeof x.currentTier === 'object') ? x.currentTier.value : (x.tier || '');
+			if (!tierRaw && level > 100 && cityEntityId && canBuildingHaveGoldTier(cityEntityId)) {
+				tierRaw = Array.isArray(x.bonuses) ? (x.bonuses.length > 0 ? 'gold' : 'copper') : 'gold';
+			}
 
 			return {
 				entityId, cityEntityId, buildingName: resolveBuildingName(cityEntityId, x.name),
@@ -1636,10 +1723,11 @@
 				const rowCls = hr.needsRecheck ? 'pm-ov-row held-warn' : 'pm-ov-row held';
 				const plTxt = hr.heldPlace ? `P${hr.heldPlace}` : 'N\u00e1hoz';
 				const fpTxt = hr.selfFp > 0 ? ` (${FH.HTML.Format(hr.selfFp)} BV)` : '';
-				let secTxt = hr.isLocked ? '100% jist\u00e9' : 'aktivn\u00ed vklad';
+				let secTxt = hr.isLocked ? '100% jist\u00e9' : (hr.minLockedPlace ? `ji\u0161t\u011bno min. P${hr.minLockedPlace}` : 'aktivn\u00ed vklad');
 				if (hr.needsRecheck) {
 					const dStr = hr.deltaFp > 0 ? ` (+${FH.HTML.Format(hr.deltaFp)} BV v budov\u011b)` : '';
-					secTxt = hr.rankDropped ? `\u26A0\uFE0F p\u0159ehozeno${dStr} \u2014 zkontroluj!` : `nepoji\u0161t\u011bno${dStr} \u2014 zkontroluj`;
+					const minNote = hr.minLockedPlace ? ` (min. P${hr.minLockedPlace} jist\u00e9)` : '';
+					secTxt = hr.rankDropped ? `\u26A0\uFE0F p\u0159ehozeno${dStr}${minNote} \u2014 zkontroluj!` : `nepoji\u0161t\u011bno${dStr}${minNote} \u2014 zkontroluj`;
 				}
 				const rightCol = hr.selfFp > 0 ? `<b class="${profCls}">${profSign}${FH.HTML.Format(hr.heldProfit)} BV</b>` : `<span style="color:#7dd3fc;font-weight:700;">${plTxt}</span>`;
 				h.push(`<div class="${rowCls}"><div><b>${hr.isLocked ? '\u2705' : (hr.needsRecheck ? '\uD83D\uDD04' : '\uD83D\uDCCD')} ${FH.HTML.escapeHtml(hr.buildingName)}</b> (${hr.level}\u2192${hr.targetLevel})<br><small>${plTxt}${fpTxt} \u00b7 ${secTxt}</small></div>${rightCol}</div>`);
@@ -1790,18 +1878,25 @@
 			const rawOwn = FH.Storage.getItem(STORAGE_OWN_GOLD_MODE_KEY);
 			const mode = (rawOwn === 'table' || rawOwn === '1.2' || rawOwn === 'mine' || rawOwn === '1.5') ? rawOwn : 'table';
 			const activeMult = mode === '1.2' ? 1.2 : (mode === '1.5' ? 1.5 : myMult);
-			return { isOwn: true, mode, myMult, activeMult, useTable: mode === 'table', tolMult: 1.2 };
+			const tolMult = mode === 'table' ? null : activeMult;
+			return { isOwn: true, mode, myMult, activeMult, useTable: mode === 'table', tolMult };
 		}
 		const rawGuild = FH.Storage.getItem(STORAGE_GOLD_MODE_KEY);
-		const mode = (rawGuild === 'table' || rawGuild === '1.2' || rawGuild === 'mine' || rawGuild === '1.5') ? rawGuild : 'table';
+		const mode = (rawGuild === 'table' || rawGuild === '1.2' || rawOwnGoldGuard(rawGuild)) ? rawGuild : 'table';
 		const activeMult = mode === '1.2' ? 1.2 : (mode === '1.5' ? 1.5 : myMult);
 		return { isOwn: false, mode, myMult, activeMult, useTable: mode === 'table', tolMult: mode === '1.5' ? 1.5 : 1.2 };
 	}
 
+	function rawOwnGoldGuard(v) {
+		return v === 'mine' || v === '1.5';
+	}
+
 	function getOwnCopperModeConfig() {
 		const raw = FH.Storage.getItem(STORAGE_OWN_COPPER_MODE_KEY);
-		const mode = raw === 'table' ? 'table' : '2.0';
-		return { isOwn: true, mode, activeMult: 2.0, useTable: mode === 'table', tolMult: 1.99 };
+		const mode = (raw === 'table' || raw === '1.9' || raw === '1.99' || raw === '2.0') ? raw : '2.0';
+		const activeMult = mode === '1.9' ? 1.9 : (mode === '1.99' ? 1.99 : 2.0);
+		const tolMult = mode === 'table' ? null : (mode === '1.9' ? 1.9 : 1.99);
+		return { isOwn: true, mode, activeMult, useTable: mode === 'table', tolMult };
 	}
 
 	function getGuildCopperModeConfig() {
@@ -1829,8 +1924,10 @@
 	function buildOwnCopperSwitchHtml(copperCfg) {
 		if (!copperCfg) return `<span class="pm-rel-badge">2,0&times;</span>`;
 		return `<span class="pm-gold-switch">` +
-			`<button type="button" class="pm-gold-mult-btn${copperCfg.mode === '2.0' ? ' active' : ''}" data-pm-scope="own-copper" data-gold-mode="2.0" title="Pevn\u00fd n\u00e1sobek 2,0\u00d7 (tolerance od 1,99\u00d7)">2,0</button>` +
-			`<button type="button" class="pm-gold-mult-btn${copperCfg.mode === 'table' ? ' active' : ''}" data-pm-scope="own-copper" data-gold-mode="table" title="\u010c\u00edst % \u017eiv\u011b z prav\u00e9ho sloupce tabulky Kalkula\u010dky VB">Tab</button></span>`;
+			`<button type="button" class="pm-gold-mult-btn${copperCfg.mode === 'table' ? ' active' : ''}" data-pm-scope="own-copper" data-gold-mode="table" title="\u010c\u00edst % \u017eiv\u011b z prav\u00e9ho sloupce tabulky Kalkula\u010dky VB">Tab</button>` +
+			`<button type="button" class="pm-gold-mult-btn${copperCfg.mode === '1.9' ? ' active' : ''}" data-pm-scope="own-copper" data-gold-mode="1.9" title="Pevn\u00fd n\u00e1sobek 1,9\u00d7 (90 %)">1,9</button>` +
+			`<button type="button" class="pm-gold-mult-btn${copperCfg.mode === '1.99' ? ' active' : ''}" data-pm-scope="own-copper" data-gold-mode="1.99" title="Pevn\u00fd n\u00e1sobek 1,99\u00d7 (99 % \u2014 cechovn\u00ed vl\u00e1kno 1.99x)">1,99</button>` +
+			`<button type="button" class="pm-gold-mult-btn${copperCfg.mode === '2.0' ? ' active' : ''}" data-pm-scope="own-copper" data-gold-mode="2.0" title="Pevn\u00fd n\u00e1sobek 2,0\u00d7 (100 %, tolerance od 1,99\u00d7)">2,0</button></span>`;
 	}
 
 	function buildGuildCopperSwitchHtml(copperCfg) {
@@ -1845,6 +1942,7 @@
 		const cached = Object.assign({}, ownTablePctCache[gbKey] || {});
 		const out = {};
 		let foundAny = false;
+		const partsArcs = (typeof Parts !== 'undefined' && Array.isArray(Parts?.ArcPercents)) ? Parts.ArcPercents : null;
 
 		if ($tbl.length > 0) {
 			const stamped = $tbl.attr('data-pm-gb-key') || '';
@@ -1853,45 +1951,42 @@
 				$tbl.find('tr').each(function () {
 					const $tr = $(this);
 					const $cells = $tr.children('td, th');
-					if ($cells.length < 4) return;
+					if ($cells.length < 3) return;
 					const mPlace = /^([1-9])(?:\.|\s|$)/.exec($cells.eq(0).text().trim());
 					if (!mPlace) return;
 					const p = parseInt(mPlace[1], 10);
 					if (Number.isNaN(p) || p < 1 || p > slotsCount) return;
 
-					const $inputs = $tr.find('input').filter(function () {
-						const t = String(this.type || 'text').toLowerCase();
-						return t !== 'checkbox' && t !== 'radio' && t !== 'button' && t !== 'submit' && t !== 'hidden';
-					});
+					let $pctIn = $tr.find('input.arc-percent-input');
+					if ($pctIn.length === 0) {
+						const $allIn = $tr.find('input').filter(function () {
+							const t = String(this.type || 'text').toLowerCase();
+							const cls = String(this.className || '');
+							return t !== 'checkbox' && t !== 'radio' && t !== 'button' && t !== 'submit' && t !== 'hidden' && !cls.includes('ext-part-input');
+						});
+						if ($allIn.length >= 1) $pctIn = $allIn.eq($allIn.length - 1);
+					}
 
-					if ($inputs.length >= 1) {
-						const rawPct = String($inputs.eq($inputs.length - 1).val() ?? '').trim().replace(/\s+/g, '').replace(',', '.');
-						let pct = rawPct === '' ? 0 : parseFloat(rawPct);
-						if (Number.isNaN(pct) || pct < 0) pct = 0;
-
-						let extraFp = 0;
-						if ($inputs.length >= 2) {
-							const rawEx = String($inputs.eq($inputs.length - 2).val() ?? '').trim().replace(/\s+/g, '').replace(',', '.');
-							const parsedEx = rawEx === '' ? 0 : Math.round(parseFloat(rawEx));
-							if (!Number.isNaN(parsedEx)) extraFp = parsedEx;
+					let pct = NaN;
+					let isLockedReadonly = false;
+					if ($pctIn.length >= 1) {
+						isLockedReadonly = Boolean($pctIn.hasClass('locked') || (typeof $pctIn.prop === 'function' && $pctIn.prop('readonly')));
+						if (isLockedReadonly && partsArcs && typeof partsArcs[p - 1] === 'number' && !Number.isNaN(partsArcs[p - 1])) {
+							pct = partsArcs[p - 1];
+						} else {
+							const rawPct = String($pctIn.val() ?? '').trim().replace(/\s+/g, '').replace(',', '.');
+							pct = rawPct === '' ? 0 : parseFloat(rawPct);
 						}
+					} else if (partsArcs && typeof partsArcs[p - 1] === 'number' && !Number.isNaN(partsArcs[p - 1])) {
+						pct = partsArcs[p - 1];
+					}
 
+					if (!Number.isNaN(pct) && pct >= 0) {
 						const bFp = baseRewardsByPlace[p] || 0;
-						const depositFp = bFp > 0 ? Math.max(0, roundFpVal(bFp * (1 + (pct / 100))) + extraFp) : (1 + extraFp);
-						out[p] = { pct, extraFp, depositFp };
-						cached[p] = { pct, extraFp };
+						const depositFp = bFp > 0 ? Math.max(0, roundFpVal(bFp * (1 + (pct / 100)))) : 1;
+						out[p] = { pct, extraFp: 0, depositFp };
+						if (!isLockedReadonly || !cached[p]) cached[p] = { pct, extraFp: 0 };
 						foundAny = true;
-					} else if ($cells.length >= 6) {
-						const lastTxt = $cells.last().text().trim().replace(/\s+/g, '').replace(',', '.');
-						const mPct = /^(\d+(?:\.\d+)?)%?$/.exec(lastTxt);
-						if (mPct) {
-							const pct = parseFloat(mPct[1]);
-							const bFp = baseRewardsByPlace[p] || 0;
-							const depositFp = bFp > 0 ? Math.max(0, roundFpVal(bFp * (1 + (pct / 100)))) : 1;
-							out[p] = { pct, extraFp: 0, depositFp };
-							cached[p] = { pct, extraFp: 0 };
-							foundAny = true;
-						}
 					}
 				});
 			}
@@ -1907,6 +2002,16 @@
 					}
 					foundAny = true;
 				}
+			} else if (partsArcs && partsArcs.length > 0) {
+				for (let p = 1; p <= slotsCount; p++) {
+					const pct = typeof partsArcs[p - 1] === 'number' ? partsArcs[p - 1] : partsArcs[0];
+					if (typeof pct === 'number' && !Number.isNaN(pct) && pct >= 0) {
+						const bFp = baseRewardsByPlace[p] || 0;
+						out[p] = { pct, extraFp: 0, depositFp: bFp > 0 ? Math.max(0, roundFpVal(bFp * (1 + (pct / 100)))) : 1 };
+						cached[p] = { pct, extraFp: 0 };
+						foundAny = true;
+					}
+				}
 			}
 		}
 
@@ -1921,11 +2026,42 @@
 				const bFp = baseRewardsByPlace[p] || 0;
 				const c = cached[p];
 				const pct = c ? c.pct : defPct;
-				const extraFp = c ? (c.extraFp || 0) : 0;
-				out[p] = { pct, extraFp, depositFp: bFp > 0 ? Math.max(0, roundFpVal(bFp * (1 + (pct / 100))) + extraFp) : (1 + extraFp) };
+				out[p] = { pct, extraFp: 0, depositFp: bFp > 0 ? Math.max(0, roundFpVal(bFp * (1 + (pct / 100)))) : 1 };
 			}
 		}
 		return out;
+	}
+
+	function readHammerOwnOptions(slotsCount) {
+		let lockExisting = true;
+		let trustExisting = false;
+		const simExts = [];
+		try {
+			const $lock = $('#OwnPartBox #lockexistingpayments');
+			if ($lock.length > 0 && typeof $lock.prop === 'function') lockExisting = Boolean($lock.prop('checked'));
+			else if (typeof Parts !== 'undefined' && typeof Parts?.LockExistingPlaces === 'boolean') lockExisting = Parts.LockExistingPlaces;
+
+			const $trust = $('#OwnPartBox #trustexistingpayments');
+			if ($trust.length > 0 && typeof $trust.prop === 'function') trustExisting = Boolean($trust.prop('checked'));
+			else if (typeof Parts !== 'undefined' && typeof Parts?.TrustExistingPlaces === 'boolean') trustExisting = Parts.TrustExistingPlaces;
+
+			const $tbl = $('#OwnPartBoxBody #OwnPartTable');
+			if ($tbl.length > 0 && typeof $tbl.find === 'function') {
+				for (let i = 0; i < slotsCount; i++) {
+					const $ext = $tbl.find(`input.ext-part-input${i}`);
+					if ($ext.length > 0) {
+						const v = Math.round(parseFloat(String($ext.val() ?? '').trim().replace(',', '.')) || 0);
+						if (v > 0) simExts.push(v);
+					}
+				}
+			} else if (typeof Parts !== 'undefined' && Array.isArray(Parts?.Exts)) {
+				for (let i = 0; i < slotsCount; i++) {
+					const v = Math.round(parseFloat(Parts.Exts[i]) || 0);
+					if (v > 0) simExts.push(v);
+				}
+			}
+		} catch (_) {}
+		return { lockExisting, trustExisting, simExts };
 	}
 
 	function getHammerLockedPlacesSet(ownerId, entityId, curLevel) {
@@ -1938,8 +2074,8 @@
 					if (lk) keysToTry.push(lk);
 				}
 				if (ownerId && entityId) {
-					keysToTry.push(`${ownerId}_${entityId}_${curLevel + 1}`);
 					keysToTry.push(`${ownerId}_${entityId}_${curLevel}`);
+					keysToTry.push(`${ownerId}_${entityId}_${curLevel + 1}`);
 				}
 				for (const k of keysToTry) {
 					const arr = Parts.LockedMaezens[k];
@@ -1966,103 +2102,163 @@
 		return out;
 	}
 
-	function computeOwnGbInsuranceState(activeSlots, extInvestors, targetFp, minAcceptFp, slotPctMap, actualRemaining, isGold, goldCfg, copperCfg, useOwnTable, targetMult, tolMult, baseRewardsByPlace, hammerLockedPlaces) {
-		const slotOccupant = {};
-		let invIdx = 0;
-		for (const p of activeSlots) {
-			const candInv = invIdx < extInvestors.length ? extInvestors[invIdx] : null;
-			const baseMin = baseRewardsByPlace ? (baseRewardsByPlace[p] || 0) : 0;
-			const manualLock = Boolean(hammerLockedPlaces && hammerLockedPlaces.has(p) && candInv && baseMin > 0 && candInv.fp >= baseMin);
-			if (candInv && ((minAcceptFp[p] > 0 && candInv.fp >= minAcceptFp[p]) || manualLock)) {
-				slotOccupant[p] = extInvestors[invIdx++];
-			} else {
-				slotOccupant[p] = null;
-			}
+	function formatOwnSlotRange(slotsArr) {
+		if (!Array.isArray(slotsArr) || slotsArr.length === 0) return '';
+		const first = slotsArr[0].place;
+		const last = slotsArr[slotsArr.length - 1].place;
+		if (slotsArr.length === 1) return `P${first}`;
+		if (slotsArr.length === 2) return `P${first}+P${last}`;
+		let contiguous = true;
+		for (let i = 1; i < slotsArr.length; i++) {
+			if (slotsArr[i].place !== slotsArr[i - 1].place + 1) { contiguous = false; break; }
 		}
-		const freeSlots = activeSlots.filter(p => !slotOccupant[p]);
+		return contiguous ? `P${first}\u2013P${last}` : slotsArr.map(s => `P${s.place}`).join('+');
+	}
 
-		function calcOwnerAddForSlot(simRem, occMap, slotK) {
-			const targetD = targetFp[slotK] || 0;
-			if (targetD <= 0) return 0;
-			const occAboveFps = [];
-			const usedInvestors = new Set();
-			for (const p of activeSlots) {
-				if (p < slotK && occMap[p]) {
-					occAboveFps.push(occMap[p].fp);
-					if (!occMap[p].simulated) usedInvestors.add(occMap[p]);
+	function computeOwnGbInsuranceState(activeSlots, extInvestors, targetFp, minAcceptFp, slotPctMap, actualRemaining, isGold, goldCfg, copperCfg, useOwnTable, targetMult, tolMult, baseRewardsByPlace, hammerLockedPlaces, hammerOpts) {
+		const lockExisting = hammerOpts ? hammerOpts.lockExisting !== false : true;
+		const trustExisting = Boolean(hammerOpts && hammerOpts.trustExisting);
+		const simExts = (hammerOpts && Array.isArray(hammerOpts.simExts)) ? hammerOpts.simExts : [];
+
+		const maezens = extInvestors.map(x => x.fp);
+		let extSumExtra = 0;
+		for (const sv of simExts) {
+			if (sv > 0) { maezens.push(sv); extSumExtra += sv; }
+		}
+		maezens.sort((a, b) => b - a);
+		const effRemaining = Math.max(0, actualRemaining - extSumExtra);
+
+		if (effRemaining <= 0) {
+			return { boxMode: 'own', lockedLevel: false, isGold, goldCfg, copperCfg, useOwnTable, targetMult, tolMult, phase: 'DONE' };
+		}
+
+		let rest = effRemaining;
+		const steps = [];
+		for (let idx = 0; idx < activeSlots.length; idx++) {
+			const p = activeSlots[idx];
+			const paid = idx < maezens.length ? maezens[idx] : 0;
+			const nextPaid = (idx + 1) < maezens.length ? maezens[idx + 1] : 0;
+			const baseMin = baseRewardsByPlace ? (baseRewardsByPlace[p] || 0) : 0;
+			const manualLock = Boolean(hammerLockedPlaces && hammerLockedPlaces.has(p) && paid > 0 && ((baseMin > 0 && paid >= baseMin) || (baseMin === 0 && paid >= 1)));
+			const unbeatablyLocked = paid > 0 && (rest + nextPaid) <= paid;
+			const isTaken = paid > 0 && ((minAcceptFp[p] > 0 && paid >= minAcceptFp[p]) || manualLock || unbeatablyLocked);
+
+			if (isTaken) {
+				const eigenLock = lockExisting
+					? Math.max(0, Math.ceil(rest + (trustExisting ? 0 : nextPaid) - paid))
+					: 0;
+				rest = Math.max(0, rest - eigenLock);
+				steps.push({ place: p, taken: true, paid, eigen: eigenLock });
+				continue;
+			}
+
+			const want = targetFp[p] || 0;
+			let rawEigen = Math.ceil(rest + (trustExisting ? 0 : paid) - (2 * want));
+			if (rawEigen < 0) rawEigen = 0;
+			const eigen = rawEigen;
+			const restAfterEigen = Math.max(0, rest - eigen);
+
+			if (want >= restAfterEigen) {
+				const maxNoClose = Math.max(0, restAfterEigen - 1);
+				steps.push({
+					place: p, taken: false, pct: slotPctMap[p], want,
+					deposit: restAfterEigen, maxNoClose: maxNoClose > paid ? maxNoClose : 0,
+					eigen, levelsGb: true
+				});
+				rest = 0;
+				break;
+			}
+
+			maezens.splice(idx, 0, want);
+			rest = restAfterEigen - want;
+			steps.push({ place: p, taken: false, pct: slotPctMap[p], want, deposit: want, maxNoClose: want, eigen, levelsGb: false });
+		}
+
+		const firstFreeIdx = steps.findIndex(s => !s.taken);
+		if (firstFreeIdx < 0) {
+			return { boxMode: 'own', lockedLevel: false, isGold, goldCfg, copperCfg, useOwnTable, targetMult, tolMult, phase: 'FINISH_LEVEL', copyFp: effRemaining };
+		}
+
+		let preLockNeed = 0;
+		for (let i = 0; i < firstFreeIdx; i++) preLockNeed += steps[i].eigen;
+		const firstFree = steps[firstFreeIdx];
+		const immediateNeed = preLockNeed + firstFree.eigen;
+
+		if (immediateNeed > 0) {
+			const securedNowSlots = [];
+			if (!firstFree.levelsGb || firstFree.deposit > 0) {
+				securedNowSlots.push({
+					place: firstFree.place, pct: firstFree.pct,
+					deposit: firstFree.levelsGb ? (firstFree.maxNoClose || firstFree.deposit) : firstFree.deposit,
+					fullWant: firstFree.want, levelsGb: firstFree.levelsGb
+				});
+			}
+			if (!firstFree.levelsGb) {
+				for (let j = firstFreeIdx + 1; j < steps.length; j++) {
+					const st = steps[j];
+					if (st.eigen > 0) break;
+					if (st.taken) continue;
+					if (st.levelsGb) break;
+					securedNowSlots.push({ place: st.place, pct: st.pct, deposit: st.deposit, fullWant: st.want, levelsGb: false });
 				}
 			}
-			occAboveFps.sort((a, b) => b - a);
-			let highestBelowFp = 0;
-			for (const inv of extInvestors) {
-				if (!usedInvestors.has(inv) && inv.fp > highestBelowFp) highestBelowFp = inv.fp;
-			}
-			let maxR = (2 * targetD) - highestBelowFp;
-			for (let j = 0; j < occAboveFps.length; j++) {
-				const chall = (j + 1 < occAboveFps.length) ? occAboveFps[j + 1] : highestBelowFp;
-				maxR = Math.min(maxR, occAboveFps[j] - chall);
-			}
-			return Math.max(0, simRem - Math.max(targetD, maxR));
-		}
-
-		if (actualRemaining <= 0) return { boxMode: 'own', lockedLevel: false, isGold, goldCfg, copperCfg, useOwnTable, targetMult, tolMult, phase: 'DONE' };
-		if (freeSlots.length === 0) return { boxMode: 'own', lockedLevel: false, isGold, goldCfg, copperCfg, useOwnTable, targetMult, tolMult, phase: 'FINISH_LEVEL', copyFp: actualRemaining };
-
-		const curSlot = freeSlots[0];
-		const needNow = calcOwnerAddForSlot(actualRemaining, slotOccupant, curSlot);
-
-		if (needNow > 0) {
-			const securedNowSlots = [{ place: curSlot, pct: slotPctMap[curSlot], deposit: targetFp[curSlot] }];
-			let simRemAfter = Math.max(0, actualRemaining - needNow - targetFp[curSlot]);
-			const simOccAfter = Object.assign({}, slotOccupant);
-			simOccAfter[curSlot] = { fp: targetFp[curSlot], simulated: true };
-
-			for (let i = 1; i < freeSlots.length; i++) {
-				const sNext = freeSlots[i];
-				if (calcOwnerAddForSlot(simRemAfter, simOccAfter, sNext) > 0) break;
-				securedNowSlots.push({ place: sNext, pct: slotPctMap[sNext], deposit: targetFp[sNext] });
-				simRemAfter = Math.max(0, simRemAfter - targetFp[sNext]);
-				simOccAfter[sNext] = { fp: targetFp[sNext], simulated: true };
-			}
-			const lastSecPlace = securedNowSlots[securedNowSlots.length - 1].place;
-			const secureRangeLabel = securedNowSlots.length === 2 ? `P${curSlot}+P${lastSecPlace}` : (lastSecPlace > curSlot ? `P${curSlot}\u2013P${lastSecPlace}` : `P${curSlot}`);
+			const secureRangeLabel = formatOwnSlotRange(securedNowSlots) || `P${firstFree.place}`;
 			return {
 				boxMode: 'own', lockedLevel: false, isGold, goldCfg, copperCfg, useOwnTable, targetMult, tolMult,
-				phase: 'SECURE_NOW', place: curSlot, placePct: slotPctMap[curSlot],
-				expectedDeposit: targetFp[curSlot], securedNowSlots, secureRangeLabel, copyFp: needNow
+				phase: 'SECURE_NOW', place: firstFree.place, placePct: firstFree.pct,
+				expectedDeposit: firstFree.deposit, securedNowSlots, secureRangeLabel,
+				hasPreLock: preLockNeed > 0, copyFp: immediateNeed
 			};
 		}
 
-		const waitingSlots = [{ place: curSlot, pct: slotPctMap[curSlot], deposit: targetFp[curSlot] }];
-		let simRem = Math.max(0, actualRemaining - targetFp[curSlot]);
-		const simOccMap = Object.assign({}, slotOccupant);
-		simOccMap[curSlot] = { fp: targetFp[curSlot], simulated: true };
-		let securedUpTo = curSlot;
-
-		for (let i = 1; i < freeSlots.length; i++) {
-			const candSlot = freeSlots[i];
-			const candNeed = calcOwnerAddForSlot(simRem, simOccMap, candSlot);
-			if (candNeed > 0) {
-				const secLbl = waitingSlots.length === 2 ? `P${curSlot}+P${securedUpTo}` : (securedUpTo > curSlot ? `P${curSlot}\u2013P${securedUpTo}` : `P${curSlot}`);
-				return {
-					boxMode: 'own', lockedLevel: false, isGold, goldCfg, copperCfg, useOwnTable, targetMult, tolMult,
-					phase: 'SECURED_NEXT_POS', waitingPlace: curSlot, waitingPct: slotPctMap[curSlot],
-					waitingDeposit: targetFp[curSlot], waitingSlots, securedRangeLabel: secLbl,
-					nextPlace: candSlot, nextPct: slotPctMap[candSlot], nextExpectedDeposit: targetFp[candSlot], copyFp: candNeed
-				};
-			}
-			securedUpTo = candSlot;
-			waitingSlots.push({ place: candSlot, pct: slotPctMap[candSlot], deposit: targetFp[candSlot] });
-			simRem = Math.max(0, simRem - targetFp[candSlot]);
-			simOccMap[candSlot] = { fp: targetFp[candSlot], simulated: true };
+		if (firstFree.levelsGb) {
+			return {
+				boxMode: 'own', lockedLevel: false, isGold, goldCfg, copperCfg, useOwnTable, targetMult, tolMult,
+				phase: 'TIGHT_LEVEL', waitingPlace: firstFree.place, waitingPct: firstFree.pct,
+				fullWant: firstFree.want, maxNoClose: firstFree.maxNoClose, remainingFp: effRemaining,
+				copyFp: effRemaining
+			};
 		}
 
-		const secFinishLbl = waitingSlots.length === 2 ? `P${curSlot}+P${securedUpTo}` : (securedUpTo > curSlot ? `P${curSlot}\u2013P${securedUpTo}` : `P${curSlot}`);
+		const waitingSlots = [{ place: firstFree.place, pct: firstFree.pct, deposit: firstFree.deposit }];
+		let nextFreeStep = null;
+		let nextNeedFp = 0;
+		let pendingInterveningLock = 0;
+
+		for (let j = firstFreeIdx + 1; j < steps.length; j++) {
+			const st = steps[j];
+			if (st.taken) {
+				pendingInterveningLock += st.eigen;
+				continue;
+			}
+			const stepNeed = pendingInterveningLock + st.eigen;
+			if (stepNeed > 0 || st.levelsGb) {
+				if (stepNeed > 0) {
+					nextFreeStep = st;
+					nextNeedFp = stepNeed;
+				}
+				break;
+			}
+			waitingSlots.push({ place: st.place, pct: st.pct, deposit: st.deposit });
+		}
+
+		const secLbl = formatOwnSlotRange(waitingSlots);
+		if (nextFreeStep && nextNeedFp > 0) {
+			return {
+				boxMode: 'own', lockedLevel: false, isGold, goldCfg, copperCfg, useOwnTable, targetMult, tolMult,
+				phase: 'SECURED_NEXT_POS', waitingPlace: firstFree.place, waitingPct: firstFree.pct,
+				waitingDeposit: firstFree.deposit, waitingSlots, securedRangeLabel: secLbl,
+				nextPlace: nextFreeStep.place, nextPct: nextFreeStep.pct,
+				nextExpectedDeposit: nextFreeStep.want, copyFp: nextNeedFp
+			};
+		}
+
+		const postFinishFp = rest + pendingInterveningLock;
 		return {
 			boxMode: 'own', lockedLevel: false, isGold, goldCfg, copperCfg, useOwnTable, targetMult, tolMult,
-			phase: 'SECURED_FINISH', waitingPlace: curSlot, waitingPct: slotPctMap[curSlot],
-			waitingDeposit: targetFp[curSlot], waitingSlots, securedRangeLabel: secFinishLbl,
-			exactAfterWait: simRem > 0, copyFp: simRem > 0 ? simRem : actualRemaining
+			phase: 'SECURED_FINISH', waitingPlace: firstFree.place, waitingPct: firstFree.pct,
+			waitingDeposit: firstFree.deposit, waitingSlots, securedRangeLabel: secLbl,
+			exactAfterWait: postFinishFp > 0, copyFp: postFinishFp > 0 ? postFinishFp : effRemaining
 		};
 	}
 
@@ -2074,6 +2270,7 @@
 
 	const guildConvMetaById = new Map();
 	const recentGuildConvsById = new Map();
+	const guildChatParticipantIds = new Set();
 	let activeGuildConv = null;
 	let lastOpenedConvIsGuild = false;
 	let lastBrowsedCategory = '';
@@ -2422,6 +2619,10 @@
 
 		activeGuildConv = rec;
 		lastOpenedConvIsGuild = true;
+		if (Array.isArray(conv.participants)) {
+			for (const p of conv.participants) { const pid = parseInt(p?.player_id ?? p?.player?.player_id ?? p?.id ?? p, 10); if (pid > 0) guildChatParticipantIds.add(pid); }
+		}
+		for (const m of rec.messages.slice(-20)) { if (m.senderId > 0 && FH.Players?.Dict?.[m.senderId]?.IsGuildMember !== false) guildChatParticipantIds.add(m.senderId); }
 		return true;
 	}
 
@@ -3671,7 +3872,7 @@
 		const entity = gb?.Entity;
 		const rankings = gb?.Rankings;
 		if (!entity || !Array.isArray(rankings)) return null;
-		if (gb.isPreviousLevel || (typeof Parts !== 'undefined' && (Parts.IsPreviousLevel || Parts.IsNextLevel))) return null;
+		if (isViewingOtherGbLevel(gb, entity)) return null;
 
 		for (let idx = 0; idx < rankings.length; idx++) {
 			const entry = rankings[idx];
@@ -3689,7 +3890,7 @@
 
 		const boxMode = isOwnGb ? 'own' : (isGuildGb ? 'guild' : 'ally');
 		const curLevel = parseInt(entity.level, 10) || 0;
-		const maxLevel = parseInt(entity.max_level, 10) || 0;
+		const maxLevel = getLiveEntityMaxLevel(entity, isOwnGb);
 		const isGold = isGoldTierForLevel(entity.cityentity_id, curLevel, gb.Tier || entity.tier, true, rankings);
 		const slotsCount = getSlotsCountForGb(entity.cityentity_id, curLevel, isGold, true, rankings);
 
@@ -3699,10 +3900,10 @@
 		const myPersonalPct = isGold
 			? Math.max(0, Math.round((getMyGoldMultWithFallback() - 1) * 10000) / 100)
 			: (getMyBoostPct('copper') || 100);
-		const fallbackMult = isGold ? goldCfg.activeMult : (isOwnGb ? 2.0 : copperCfg.activeMult);
+		const fallbackMult = isGold ? goldCfg.activeMult : copperCfg.activeMult;
 		const tolMult = isGold
-			? (isAllyGb ? (goldCfg.mode === '1.5' ? 1.5 : (goldCfg.mode === '1.2' ? 1.2 : 1.1)) : goldCfg.tolMult)
-			: (isAllyGb ? 1.9 : 1.99);
+			? (isOwnGb ? goldCfg.tolMult : (isAllyGb ? (goldCfg.mode === '1.5' ? 1.5 : (goldCfg.mode === '1.2' ? 1.2 : 1.1)) : goldCfg.tolMult))
+			: (isOwnGb ? copperCfg.tolMult : (isAllyGb ? 1.9 : 1.99));
 		const ownerName = playerMeta.get(ownerId)?.name || FH.Players?.Dict?.[ownerId]?.PlayerName || `Hr\u00e1\u010d #${ownerId}`;
 
 		if (maxLevel > 0 && curLevel >= maxLevel) {
@@ -3756,8 +3957,9 @@
 		}
 
 		const gbKey = `${entity.id}_${curLevel}`;
+		const isManualTableOverride = manualTableOverrideGbKey === gbKey;
 		const tableSlots = useTable ? readOwnPartTableSlots(gbKey, slotsCount, baseRewardsByPlace, fallbackMult) : null;
-		const guildThreadRate = (boxMode === 'guild' && useTable && manualTableOverrideGbKey !== gbKey)
+		const guildThreadRate = (boxMode === 'guild' && useTable && !isManualTableOverride)
 			? peekGuildThreadRateForGb(ownerId, ownerName, entity, curLevel, isGold, slotsCount)
 			: null;
 		const activeSlots = [];
@@ -3768,40 +3970,41 @@
 
 		for (let p = 1; p <= slotsCount; p++) {
 			const bFp = baseRewardsByPlace[p] || 0;
+			if (!(bFp > 0 || hasAnyRewardByPlace[p])) {
+				targetFp[p] = 0; minAcceptFp[p] = 0; continue;
+			}
 			if (isOwnGb) {
 				if (tableSlots && tableSlots[p]) {
-					targetFp[p] = bFp > 0 ? tableSlots[p].depositFp : 0;
+					targetFp[p] = bFp > 0 ? tableSlots[p].depositFp : 1;
 					slotPctMap[p] = tableSlots[p].pct;
-					const tolFp = bFp > 0 ? roundFpVal(bFp * tolMult) : 0;
-					minAcceptFp[p] = targetFp[p] > 0 ? Math.min(targetFp[p], tolFp) : tolFp;
+					minAcceptFp[p] = tolMult !== null
+						? (bFp > 0 ? Math.min(targetFp[p], roundFpVal(bFp * tolMult)) : 1)
+						: targetFp[p];
 				} else {
-					targetFp[p] = bFp > 0 ? roundFpVal(bFp * fallbackMult) : 0;
-					minAcceptFp[p] = bFp > 0 ? roundFpVal(bFp * tolMult) : 0;
+					targetFp[p] = bFp > 0 ? roundFpVal(bFp * fallbackMult) : 1;
+					minAcceptFp[p] = (bFp > 0 && tolMult !== null) ? Math.min(targetFp[p], roundFpVal(bFp * tolMult)) : targetFp[p];
 					slotPctMap[p] = Math.round((fallbackMult - 1) * 10000) / 100;
 				}
-				if (bFp > 0) activeSlots.push(p);
+				activeSlots.push(p);
 			} else {
-				if (!(bFp > 0 || hasAnyRewardByPlace[p])) {
-					targetFp[p] = 0; minAcceptFp[p] = 0; continue;
-				}
 				const defaultCopperTol = isAllyGb ? 90 : 99;
 				const defaultGoldTol = isAllyGb ? 10 : 20;
 				let myPct;
-				let extra = 0;
 				let tolPct;
 				if (tableSlots && tableSlots[p]) {
 					const useThreadPct = Boolean(guildThreadRate && typeof guildThreadRate.pct === 'number');
 					const tPct = useThreadPct ? guildThreadRate.pct : tableSlots[p].pct;
-					extra = useThreadPct ? 0 : (tableSlots[p].extraFp || 0);
-					myPct = Math.max(tPct, myPersonalPct);
-					tolPct = isGold ? (tPct >= 49 ? tPct : Math.min(defaultGoldTol, tPct)) : Math.min(defaultCopperTol, tPct);
+					myPct = isManualTableOverride ? tPct : Math.max(tPct, myPersonalPct);
+					tolPct = isGold
+						? ((useThreadPct && tPct >= 49) ? tPct : Math.min(defaultGoldTol, tPct))
+						: Math.min(defaultCopperTol, tPct);
 				} else {
 					myPct = Math.round((fallbackMult - 1) * 10000) / 100;
 					tolPct = Math.round((tolMult - 1) * 10000) / 100;
 				}
 				if (activeSlots.length === 0) shownMult = 1 + (myPct / 100);
 				slotPctMap[p] = myPct;
-				const fullVal = bFp > 0 ? Math.max(1, roundFpVal(bFp * (1 + (myPct / 100))) + extra) : Math.max(1, 1 + extra);
+				const fullVal = bFp > 0 ? Math.max(1, roundFpVal(bFp * (1 + (myPct / 100)))) : 1;
 				const tolVal = bFp > 0 ? Math.max(1, roundFpVal(bFp * (1 + (tolPct / 100)))) : 1;
 				targetFp[p] = fullVal;
 				minAcceptFp[p] = Math.min(fullVal, tolVal);
@@ -3815,7 +4018,8 @@
 		const hammerLockedPlaces = getHammerLockedPlacesSet(ownerId, entity.id, curLevel);
 
 		if (isOwnGb) {
-			return computeOwnGbInsuranceState(activeSlots, extInvestors, targetFp, minAcceptFp, slotPctMap, actualRemaining, isGold, goldCfg, copperCfg, useTable, fallbackMult, tolMult, baseRewardsByPlace, hammerLockedPlaces);
+			const hammerOpts = readHammerOwnOptions(slotsCount);
+			return computeOwnGbInsuranceState(activeSlots, extInvestors, targetFp, minAcceptFp, slotPctMap, actualRemaining, isGold, goldCfg, copperCfg, useTable, fallbackMult, tolMult, baseRewardsByPlace, hammerLockedPlaces, hammerOpts);
 		}
 		return computeGuildOrAllyState({
 			boxMode, rel, ownerId, ownerName, entity, curLevel, isGold, slotsCount, goldCfg, copperCfg,
@@ -3831,9 +4035,10 @@
 		const shown = slotsArr.slice(0, 3);
 		const pills = shown.map(s => {
 			const pctInfo = (useOwnTable && slotsArr.length === 1 && s.pct !== undefined) ? ` (${formatPctCz(s.pct)}%)` : '';
+			const warnMark = s.levelsGb ? ' \u26A0\uFE0F' : '';
 			if (s.deposit <= 0) return `<span class="pm-own-pos-lbl">P${s.place}: 0</span>`;
 			return `<span class="pm-own-pos-lbl">P${s.place}${pctInfo}:</span>` +
-				`<strong class="pm-own-nahoz-btn" data-copy-only="${s.deposit}" title="Kliknut\u00edm pouze zkop\u00edruje\u0161 n\u00e1hoz P${s.place} (${FH.HTML.Format(s.deposit)} BV) do schr\u00e1nky \u2014 bez veps\u00e1n\u00ed do tv\u00e9 budovy">${FH.HTML.Format(s.deposit)}</strong>`;
+				`<strong class="pm-own-nahoz-btn" data-copy-only="${s.deposit}" title="Kliknut\u00edm pouze zkop\u00edruje\u0161 n\u00e1hoz P${s.place} (${FH.HTML.Format(s.deposit)} BV) do schr\u00e1nky \u2014 bez veps\u00e1n\u00ed do tv\u00e9 budovy">${FH.HTML.Format(s.deposit)}${warnMark}</strong>`;
 		});
 		if (slotsArr.length > 3) pills.push(`<span class="pm-own-pos-lbl">+${slotsArr.length - 3}</span>`);
 		return pills.join(' ');
@@ -3853,19 +4058,29 @@
 		let leftHtml = '';
 		let actionLabel = '';
 		let btnTitle = '';
+		let waitBtnCls = '';
 
 		if (d.phase === 'SECURE_NOW') {
 			leftHtml = buildNahozPillsHtml(d.securedNowSlots, d.useOwnTable);
-			actionLabel = `Pojistit ${d.secureRangeLabel}:`;
-			btnTitle = `Kliknut\u00edm zkop\u00edruje\u0161 / vlo\u017e\u00ed\u0161 p\u0159esn\u00e9 poji\u0161t\u011bn\u00ed pro ${d.secureRangeLabel} (${FH.HTML.Format(d.copyFp)} BV)`;
+			actionLabel = d.hasPreLock ? `Dojistit + ${d.secureRangeLabel}:` : `Pojistit ${d.secureRangeLabel}:`;
+			btnTitle = `Kliknut\u00edm zkop\u00edruje\u0161 / vlo\u017e\u00ed\u0161 p\u0159esn\u00e9 poji\u0161t\u00ed hned te\u010f pro ${d.secureRangeLabel} (${FH.HTML.Format(d.copyFp)} BV)`;
+		} else if (d.phase === 'TIGHT_LEVEL') {
+			const maxPill = d.maxNoClose > 0
+				? ` <span class="pm-own-pos-lbl">max bez zav\u0159en\u00ed:</span> <strong class="pm-own-nahoz-btn" data-copy-only="${d.maxNoClose}" title="Maxim\u00e1ln\u00ed vklad na P${d.waitingPlace} bez zav\u0159en\u00ed \u00farovn\u011b (${FH.HTML.Format(d.maxNoClose)} BV)">${FH.HTML.Format(d.maxNoClose)}</strong>`
+				: '';
+			leftHtml = `<span class="pm-own-status wait">\u26A0\uFE0F P${d.waitingPlace} pln\u00fd (${FH.HTML.Format(d.fullWant)}) zav\u0159e VB</span>${maxPill}`;
+			actionLabel = `Doplatit:`;
+			btnTitle = `Zb\u00fdv\u00e1 ${FH.HTML.Format(d.copyFp)} BV do konce \u00farovn\u011b (pln\u00fd n\u00e1hoz P${d.waitingPlace} = ${FH.HTML.Format(d.fullWant)} BV se nevejde bez zav\u0159en\u00ed)`;
 		} else if (d.phase === 'SECURED_NEXT_POS') {
 			leftHtml = `<span class="pm-own-status ok">\u2705 ${d.securedRangeLabel}</span> ` + buildNahozPillsHtml(d.waitingSlots, false);
-			actionLabel = `Dal\u0161\u00ed P${d.nextPlace}:`;
-			btnTitle = `${d.securedRangeLabel} u\u017e je poji\u0161t\u011bno. Dal\u0161\u00ed poji\u0161t\u011bn\u00ed pro P${d.nextPlace}: ${FH.HTML.Format(d.copyFp)} BV (n\u00e1hoz P${d.nextPlace}: ${FH.HTML.Format(d.nextExpectedDeposit)} BV)`;
+			actionLabel = `\u23F3 Po ${d.securedRangeLabel} \u2192 P${d.nextPlace}:`;
+			btnTitle = `POZOR: ${d.securedRangeLabel} u\u017e je poji\u0161t\u011bno \u2014 tuto \u010d\u00e1stku (${FH.HTML.Format(d.copyFp)} BV pro P${d.nextPlace}) vkl\u00e1dej A\u017d PO obsazen\u00ed ${d.securedRangeLabel}, jinak odhal\u00ed\u0161 ${d.securedRangeLabel} na podhoz!`;
+			waitBtnCls = ' pm-wait-copy-btn';
 		} else if (d.phase === 'SECURED_FINISH') {
 			leftHtml = `<span class="pm-own-status ok">\u2705 ${d.securedRangeLabel}</span> ` + buildNahozPillsHtml(d.waitingSlots, false);
-			actionLabel = d.exactAfterWait ? `Doplatit po ${d.securedRangeLabel}:` : `Doplatit:`;
-			btnTitle = `\u010c\u00e1stka pro doplacen\u00ed \u00farovn\u011b (${FH.HTML.Format(d.copyFp)} BV)`;
+			actionLabel = d.exactAfterWait ? `\u23F3 Po ${d.securedRangeLabel} doplatit:` : `\u23F3 Po ${d.securedRangeLabel}:`;
+			btnTitle = `POZOR: Doplatek \u00farovn\u011b (${FH.HTML.Format(d.copyFp)} BV) vkl\u00e1dej A\u017d PO obsazen\u00ed ${d.securedRangeLabel}!`;
+			waitBtnCls = ' pm-wait-copy-btn';
 		} else {
 			leftHtml = `<span class="pm-own-status ok">\u2705 V\u0161e obsazeno</span>`;
 			actionLabel = `Doplatit:`;
@@ -3874,7 +4089,7 @@
 
 		return `<div id="pm-own-box">${topBar}<div class="pm-own-main"><div class="pm-own-left">${leftHtml}</div>` +
 			`<div class="pm-own-right"><span class="pm-own-action-lbl">${actionLabel}</span>` +
-			`<strong class="pm-big-copy-btn copy-fp clickable" data-copy="${d.copyFp}" title="${btnTitle}">${FH.HTML.Format(d.copyFp)}</strong></div></div></div>`;
+			`<strong class="pm-big-copy-btn copy-fp clickable${waitBtnCls}" data-copy="${d.copyFp}" title="${btnTitle}">${FH.HTML.Format(d.copyFp)}</strong></div></div></div>`;
 	}
 
 	function formatGuildSecBadge(sec) {
@@ -4135,7 +4350,7 @@
 			if (mode === 'table') manualTableOverrideGbKey = '';
 			if (scope === 'own-gold' && (mode === 'table' || mode === '1.2' || mode === 'mine' || mode === '1.5')) {
 				FH.Storage.setItem(STORAGE_OWN_GOLD_MODE_KEY, mode); renderIntoOwnPartBox();
-			} else if (scope === 'own-copper' && (mode === '2.0' || mode === 'table')) {
+			} else if (scope === 'own-copper' && (mode === 'table' || mode === '1.9' || mode === '1.99' || mode === '2.0')) {
 				FH.Storage.setItem(STORAGE_OWN_COPPER_MODE_KEY, mode); renderIntoOwnPartBox();
 			} else if (scope === 'guild-copper' && (mode === '2.0' || mode === 'table')) {
 				FH.Storage.setItem(STORAGE_GUILD_COPPER_MODE_KEY, mode); renderIntoOwnPartBox();
@@ -4145,9 +4360,14 @@
 		});
 
 		$(document).off('input.pmOwnTbl change.pmOwnTbl keyup.pmOwnTbl').on('input.pmOwnTbl change.pmOwnTbl keyup.pmOwnTbl', '#OwnPartBox #OwnPartTable input, #OwnPartBox #costFactor', function () {
-			switchActiveGbToTableMode(true);
+			if (!String(this.className || '').includes('ext-part-input')) switchActiveGbToTableMode(true);
 			refreshActiveBoxInPlace();
 			scheduleActiveBoxRefresh(50);
+		});
+
+		$(document).off('change.pmLockTrust').on('change.pmLockTrust', '#OwnPartBox .lockexistingpayments, #OwnPartBox .trustexistingpayments', function () {
+			scheduleActiveBoxRefresh(20);
+			setTimeout(refreshActiveBoxInPlace, 90);
 		});
 
 		$(document).off('click.pmOwnPresets').on('click.pmOwnPresets', '#OwnPartBox button, #OwnPartBox .btn', function (e) {

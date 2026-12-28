@@ -117,6 +117,8 @@
 			#pm-own-box .pm-own-action-lbl { font-size: 12.5px; font-weight: 700; color: #e2e8f0; white-space: nowrap; }
 			#pm-own-box .pm-big-copy-btn { display: inline-block; min-width: 74px; padding: 3px 11px; border-radius: 5px; font-size: 16px; font-weight: 800; background: rgba(251, 191, 36, 0.24); border: 1.5px solid rgba(251, 191, 36, 0.88); color: #fef08a; cursor: pointer; text-align: center; user-select: none; font-variant-numeric: tabular-nums; white-space: nowrap; }
 			#pm-own-box .pm-big-copy-btn:hover { background: rgba(251, 191, 36, 0.4); color: #ffffff; }
+			#pm-own-box .pm-big-copy-btn.pm-wait-copy-btn { background: rgba(148, 163, 184, 0.14); border: 1px dashed rgba(203, 213, 225, 0.5); color: #cbd5e1; font-size: 14.5px; min-width: 64px; padding: 2px 9px; }
+			#pm-own-box .pm-big-copy-btn.pm-wait-copy-btn:hover { background: rgba(251, 191, 36, 0.24); border-style: solid; border-color: rgba(251, 191, 36, 0.75); color: #fef08a; }
 			#pm-own-box .pm-big-copy-btn.copied, #pm-own-box .pm-own-nahoz-btn.copied, #pm-guild-box .pm-guild-copy.copied { background: rgba(16, 185, 129, 0.45); border-color: #34d399; color: #ffffff; }
 			.pm-gold-switch { display: inline-flex; align-items: center; gap: 3px; }
 			.pm-gold-mult-btn { padding: 2px 6px; border-radius: 4px; font-size: 11.5px; font-weight: 700; background: rgba(255, 255, 255, 0.09); border: 1px solid rgba(250, 204, 21, 0.35); color: #e2e8f0; cursor: pointer; user-select: none; white-space: nowrap; }

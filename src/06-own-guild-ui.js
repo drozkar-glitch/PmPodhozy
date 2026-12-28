@@ -6,9 +6,10 @@
 		const shown = slotsArr.slice(0, 3);
 		const pills = shown.map(s => {
 			const pctInfo = (useOwnTable && slotsArr.length === 1 && s.pct !== undefined) ? ` (${formatPctCz(s.pct)}%)` : '';
+			const warnMark = s.levelsGb ? ' \u26A0\uFE0F' : '';
 			if (s.deposit <= 0) return `<span class="pm-own-pos-lbl">P${s.place}: 0</span>`;
 			return `<span class="pm-own-pos-lbl">P${s.place}${pctInfo}:</span>` +
-				`<strong class="pm-own-nahoz-btn" data-copy-only="${s.deposit}" title="Kliknut\u00edm pouze zkop\u00edruje\u0161 n\u00e1hoz P${s.place} (${FH.HTML.Format(s.deposit)} BV) do schr\u00e1nky \u2014 bez veps\u00e1n\u00ed do tv\u00e9 budovy">${FH.HTML.Format(s.deposit)}</strong>`;
+				`<strong class="pm-own-nahoz-btn" data-copy-only="${s.deposit}" title="Kliknut\u00edm pouze zkop\u00edruje\u0161 n\u00e1hoz P${s.place} (${FH.HTML.Format(s.deposit)} BV) do schr\u00e1nky \u2014 bez veps\u00e1n\u00ed do tv\u00e9 budovy">${FH.HTML.Format(s.deposit)}${warnMark}</strong>`;
 		});
 		if (slotsArr.length > 3) pills.push(`<span class="pm-own-pos-lbl">+${slotsArr.length - 3}</span>`);
 		return pills.join(' ');
@@ -28,19 +29,29 @@
 		let leftHtml = '';
 		let actionLabel = '';
 		let btnTitle = '';
+		let waitBtnCls = '';
 
 		if (d.phase === 'SECURE_NOW') {
 			leftHtml = buildNahozPillsHtml(d.securedNowSlots, d.useOwnTable);
-			actionLabel = `Pojistit ${d.secureRangeLabel}:`;
-			btnTitle = `Kliknut\u00edm zkop\u00edruje\u0161 / vlo\u017e\u00ed\u0161 p\u0159esn\u00e9 poji\u0161t\u011bn\u00ed pro ${d.secureRangeLabel} (${FH.HTML.Format(d.copyFp)} BV)`;
+			actionLabel = d.hasPreLock ? `Dojistit + ${d.secureRangeLabel}:` : `Pojistit ${d.secureRangeLabel}:`;
+			btnTitle = `Kliknut\u00edm zkop\u00edruje\u0161 / vlo\u017e\u00ed\u0161 p\u0159esn\u00e9 poji\u0161t\u00ed hned te\u010f pro ${d.secureRangeLabel} (${FH.HTML.Format(d.copyFp)} BV)`;
+		} else if (d.phase === 'TIGHT_LEVEL') {
+			const maxPill = d.maxNoClose > 0
+				? ` <span class="pm-own-pos-lbl">max bez zav\u0159en\u00ed:</span> <strong class="pm-own-nahoz-btn" data-copy-only="${d.maxNoClose}" title="Maxim\u00e1ln\u00ed vklad na P${d.waitingPlace} bez zav\u0159en\u00ed \u00farovn\u011b (${FH.HTML.Format(d.maxNoClose)} BV)">${FH.HTML.Format(d.maxNoClose)}</strong>`
+				: '';
+			leftHtml = `<span class="pm-own-status wait">\u26A0\uFE0F P${d.waitingPlace} pln\u00fd (${FH.HTML.Format(d.fullWant)}) zav\u0159e VB</span>${maxPill}`;
+			actionLabel = `Doplatit:`;
+			btnTitle = `Zb\u00fdv\u00e1 ${FH.HTML.Format(d.copyFp)} BV do konce \u00farovn\u011b (pln\u00fd n\u00e1hoz P${d.waitingPlace} = ${FH.HTML.Format(d.fullWant)} BV se nevejde bez zav\u0159en\u00ed)`;
 		} else if (d.phase === 'SECURED_NEXT_POS') {
 			leftHtml = `<span class="pm-own-status ok">\u2705 ${d.securedRangeLabel}</span> ` + buildNahozPillsHtml(d.waitingSlots, false);
-			actionLabel = `Dal\u0161\u00ed P${d.nextPlace}:`;
-			btnTitle = `${d.securedRangeLabel} u\u017e je poji\u0161t\u011bno. Dal\u0161\u00ed poji\u0161t\u011bn\u00ed pro P${d.nextPlace}: ${FH.HTML.Format(d.copyFp)} BV (n\u00e1hoz P${d.nextPlace}: ${FH.HTML.Format(d.nextExpectedDeposit)} BV)`;
+			actionLabel = `\u23F3 Po ${d.securedRangeLabel} \u2192 P${d.nextPlace}:`;
+			btnTitle = `POZOR: ${d.securedRangeLabel} u\u017e je poji\u0161t\u011bno \u2014 tuto \u010d\u00e1stku (${FH.HTML.Format(d.copyFp)} BV pro P${d.nextPlace}) vkl\u00e1dej A\u017d PO obsazen\u00ed ${d.securedRangeLabel}, jinak odhal\u00ed\u0161 ${d.securedRangeLabel} na podhoz!`;
+			waitBtnCls = ' pm-wait-copy-btn';
 		} else if (d.phase === 'SECURED_FINISH') {
 			leftHtml = `<span class="pm-own-status ok">\u2705 ${d.securedRangeLabel}</span> ` + buildNahozPillsHtml(d.waitingSlots, false);
-			actionLabel = d.exactAfterWait ? `Doplatit po ${d.securedRangeLabel}:` : `Doplatit:`;
-			btnTitle = `\u010c\u00e1stka pro doplacen\u00ed \u00farovn\u011b (${FH.HTML.Format(d.copyFp)} BV)`;
+			actionLabel = d.exactAfterWait ? `\u23F3 Po ${d.securedRangeLabel} doplatit:` : `\u23F3 Po ${d.securedRangeLabel}:`;
+			btnTitle = `POZOR: Doplatek \u00farovn\u011b (${FH.HTML.Format(d.copyFp)} BV) vkl\u00e1dej A\u017d PO obsazen\u00ed ${d.securedRangeLabel}!`;
+			waitBtnCls = ' pm-wait-copy-btn';
 		} else {
 			leftHtml = `<span class="pm-own-status ok">\u2705 V\u0161e obsazeno</span>`;
 			actionLabel = `Doplatit:`;
@@ -49,7 +60,7 @@
 
 		return `<div id="pm-own-box">${topBar}<div class="pm-own-main"><div class="pm-own-left">${leftHtml}</div>` +
 			`<div class="pm-own-right"><span class="pm-own-action-lbl">${actionLabel}</span>` +
-			`<strong class="pm-big-copy-btn copy-fp clickable" data-copy="${d.copyFp}" title="${btnTitle}">${FH.HTML.Format(d.copyFp)}</strong></div></div></div>`;
+			`<strong class="pm-big-copy-btn copy-fp clickable${waitBtnCls}" data-copy="${d.copyFp}" title="${btnTitle}">${FH.HTML.Format(d.copyFp)}</strong></div></div></div>`;
 	}
 
 	function formatGuildSecBadge(sec) {
@@ -310,7 +321,7 @@
 			if (mode === 'table') manualTableOverrideGbKey = '';
 			if (scope === 'own-gold' && (mode === 'table' || mode === '1.2' || mode === 'mine' || mode === '1.5')) {
 				FH.Storage.setItem(STORAGE_OWN_GOLD_MODE_KEY, mode); renderIntoOwnPartBox();
-			} else if (scope === 'own-copper' && (mode === '2.0' || mode === 'table')) {
+			} else if (scope === 'own-copper' && (mode === 'table' || mode === '1.9' || mode === '1.99' || mode === '2.0')) {
 				FH.Storage.setItem(STORAGE_OWN_COPPER_MODE_KEY, mode); renderIntoOwnPartBox();
 			} else if (scope === 'guild-copper' && (mode === '2.0' || mode === 'table')) {
 				FH.Storage.setItem(STORAGE_GUILD_COPPER_MODE_KEY, mode); renderIntoOwnPartBox();
@@ -320,9 +331,14 @@
 		});
 
 		$(document).off('input.pmOwnTbl change.pmOwnTbl keyup.pmOwnTbl').on('input.pmOwnTbl change.pmOwnTbl keyup.pmOwnTbl', '#OwnPartBox #OwnPartTable input, #OwnPartBox #costFactor', function () {
-			switchActiveGbToTableMode(true);
+			if (!String(this.className || '').includes('ext-part-input')) switchActiveGbToTableMode(true);
 			refreshActiveBoxInPlace();
 			scheduleActiveBoxRefresh(50);
+		});
+
+		$(document).off('change.pmLockTrust').on('change.pmLockTrust', '#OwnPartBox .lockexistingpayments, #OwnPartBox .trustexistingpayments', function () {
+			scheduleActiveBoxRefresh(20);
+			setTimeout(refreshActiveBoxInPlace, 90);
 		});
 
 		$(document).off('click.pmOwnPresets').on('click.pmOwnPresets', '#OwnPartBox button, #OwnPartBox .btn', function (e) {

@@ -8,6 +8,7 @@
 
 	const guildConvMetaById = new Map();
 	const recentGuildConvsById = new Map();
+	const guildChatParticipantIds = new Set();
 	let activeGuildConv = null;
 	let lastOpenedConvIsGuild = false;
 	let lastBrowsedCategory = '';
@@ -356,6 +357,10 @@
 
 		activeGuildConv = rec;
 		lastOpenedConvIsGuild = true;
+		if (Array.isArray(conv.participants)) {
+			for (const p of conv.participants) { const pid = parseInt(p?.player_id ?? p?.player?.player_id ?? p?.id ?? p, 10); if (pid > 0) guildChatParticipantIds.add(pid); }
+		}
+		for (const m of rec.messages.slice(-20)) { if (m.senderId > 0 && FH.Players?.Dict?.[m.senderId]?.IsGuildMember !== false) guildChatParticipantIds.add(m.senderId); }
 		return true;
 	}
 

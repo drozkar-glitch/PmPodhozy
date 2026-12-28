@@ -272,7 +272,7 @@
 		const entity = gb?.Entity;
 		const rankings = gb?.Rankings;
 		if (!entity || !Array.isArray(rankings)) return null;
-		if (gb.isPreviousLevel || (typeof Parts !== 'undefined' && (Parts.IsPreviousLevel || Parts.IsNextLevel))) return null;
+		if (isViewingOtherGbLevel(gb, entity)) return null;
 
 		for (let idx = 0; idx < rankings.length; idx++) {
 			const entry = rankings[idx];
@@ -290,7 +290,7 @@
 
 		const boxMode = isOwnGb ? 'own' : (isGuildGb ? 'guild' : 'ally');
 		const curLevel = parseInt(entity.level, 10) || 0;
-		const maxLevel = parseInt(entity.max_level, 10) || 0;
+		const maxLevel = getLiveEntityMaxLevel(entity, isOwnGb);
 		const isGold = isGoldTierForLevel(entity.cityentity_id, curLevel, gb.Tier || entity.tier, true, rankings);
 		const slotsCount = getSlotsCountForGb(entity.cityentity_id, curLevel, isGold, true, rankings);
 
@@ -300,10 +300,10 @@
 		const myPersonalPct = isGold
 			? Math.max(0, Math.round((getMyGoldMultWithFallback() - 1) * 10000) / 100)
 			: (getMyBoostPct('copper') || 100);
-		const fallbackMult = isGold ? goldCfg.activeMult : (isOwnGb ? 2.0 : copperCfg.activeMult);
+		const fallbackMult = isGold ? goldCfg.activeMult : copperCfg.activeMult;
 		const tolMult = isGold
-			? (isAllyGb ? (goldCfg.mode === '1.5' ? 1.5 : (goldCfg.mode === '1.2' ? 1.2 : 1.1)) : goldCfg.tolMult)
-			: (isAllyGb ? 1.9 : 1.99);
+			? (isOwnGb ? goldCfg.tolMult : (isAllyGb ? (goldCfg.mode === '1.5' ? 1.5 : (goldCfg.mode === '1.2' ? 1.2 : 1.1)) : goldCfg.tolMult))
+			: (isOwnGb ? copperCfg.tolMult : (isAllyGb ? 1.9 : 1.99));
 		const ownerName = playerMeta.get(ownerId)?.name || FH.Players?.Dict?.[ownerId]?.PlayerName || `Hr\u00e1\u010d #${ownerId}`;
 
 		if (maxLevel > 0 && curLevel >= maxLevel) {
@@ -357,8 +357,9 @@
 		}
 
 		const gbKey = `${entity.id}_${curLevel}`;
+		const isManualTableOverride = manualTableOverrideGbKey === gbKey;
 		const tableSlots = useTable ? readOwnPartTableSlots(gbKey, slotsCount, baseRewardsByPlace, fallbackMult) : null;
-		const guildThreadRate = (boxMode === 'guild' && useTable && manualTableOverrideGbKey !== gbKey)
+		const guildThreadRate = (boxMode === 'guild' && useTable && !isManualTableOverride)
 			? peekGuildThreadRateForGb(ownerId, ownerName, entity, curLevel, isGold, slotsCount)
 			: null;
 		const activeSlots = [];
@@ -369,40 +370,41 @@
 
 		for (let p = 1; p <= slotsCount; p++) {
 			const bFp = baseRewardsByPlace[p] || 0;
+			if (!(bFp > 0 || hasAnyRewardByPlace[p])) {
+				targetFp[p] = 0; minAcceptFp[p] = 0; continue;
+			}
 			if (isOwnGb) {
 				if (tableSlots && tableSlots[p]) {
-					targetFp[p] = bFp > 0 ? tableSlots[p].depositFp : 0;
+					targetFp[p] = bFp > 0 ? tableSlots[p].depositFp : 1;
 					slotPctMap[p] = tableSlots[p].pct;
-					const tolFp = bFp > 0 ? roundFpVal(bFp * tolMult) : 0;
-					minAcceptFp[p] = targetFp[p] > 0 ? Math.min(targetFp[p], tolFp) : tolFp;
+					minAcceptFp[p] = tolMult !== null
+						? (bFp > 0 ? Math.min(targetFp[p], roundFpVal(bFp * tolMult)) : 1)
+						: targetFp[p];
 				} else {
-					targetFp[p] = bFp > 0 ? roundFpVal(bFp * fallbackMult) : 0;
-					minAcceptFp[p] = bFp > 0 ? roundFpVal(bFp * tolMult) : 0;
+					targetFp[p] = bFp > 0 ? roundFpVal(bFp * fallbackMult) : 1;
+					minAcceptFp[p] = (bFp > 0 && tolMult !== null) ? Math.min(targetFp[p], roundFpVal(bFp * tolMult)) : targetFp[p];
 					slotPctMap[p] = Math.round((fallbackMult - 1) * 10000) / 100;
 				}
-				if (bFp > 0) activeSlots.push(p);
+				activeSlots.push(p);
 			} else {
-				if (!(bFp > 0 || hasAnyRewardByPlace[p])) {
-					targetFp[p] = 0; minAcceptFp[p] = 0; continue;
-				}
 				const defaultCopperTol = isAllyGb ? 90 : 99;
 				const defaultGoldTol = isAllyGb ? 10 : 20;
 				let myPct;
-				let extra = 0;
 				let tolPct;
 				if (tableSlots && tableSlots[p]) {
 					const useThreadPct = Boolean(guildThreadRate && typeof guildThreadRate.pct === 'number');
 					const tPct = useThreadPct ? guildThreadRate.pct : tableSlots[p].pct;
-					extra = useThreadPct ? 0 : (tableSlots[p].extraFp || 0);
-					myPct = Math.max(tPct, myPersonalPct);
-					tolPct = isGold ? (tPct >= 49 ? tPct : Math.min(defaultGoldTol, tPct)) : Math.min(defaultCopperTol, tPct);
+					myPct = isManualTableOverride ? tPct : Math.max(tPct, myPersonalPct);
+					tolPct = isGold
+						? ((useThreadPct && tPct >= 49) ? tPct : Math.min(defaultGoldTol, tPct))
+						: Math.min(defaultCopperTol, tPct);
 				} else {
 					myPct = Math.round((fallbackMult - 1) * 10000) / 100;
 					tolPct = Math.round((tolMult - 1) * 10000) / 100;
 				}
 				if (activeSlots.length === 0) shownMult = 1 + (myPct / 100);
 				slotPctMap[p] = myPct;
-				const fullVal = bFp > 0 ? Math.max(1, roundFpVal(bFp * (1 + (myPct / 100))) + extra) : Math.max(1, 1 + extra);
+				const fullVal = bFp > 0 ? Math.max(1, roundFpVal(bFp * (1 + (myPct / 100)))) : 1;
 				const tolVal = bFp > 0 ? Math.max(1, roundFpVal(bFp * (1 + (tolPct / 100)))) : 1;
 				targetFp[p] = fullVal;
 				minAcceptFp[p] = Math.min(fullVal, tolVal);
@@ -416,7 +418,8 @@
 		const hammerLockedPlaces = getHammerLockedPlacesSet(ownerId, entity.id, curLevel);
 
 		if (isOwnGb) {
-			return computeOwnGbInsuranceState(activeSlots, extInvestors, targetFp, minAcceptFp, slotPctMap, actualRemaining, isGold, goldCfg, copperCfg, useTable, fallbackMult, tolMult, baseRewardsByPlace, hammerLockedPlaces);
+			const hammerOpts = readHammerOwnOptions(slotsCount);
+			return computeOwnGbInsuranceState(activeSlots, extInvestors, targetFp, minAcceptFp, slotPctMap, actualRemaining, isGold, goldCfg, copperCfg, useTable, fallbackMult, tolMult, baseRewardsByPlace, hammerLockedPlaces, hammerOpts);
 		}
 		return computeGuildOrAllyState({
 			boxMode, rel, ownerId, ownerName, entity, curLevel, isGold, slotsCount, goldCfg, copperCfg,

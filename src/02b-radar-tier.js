@@ -92,29 +92,41 @@
 
 	function canBuildingHaveGoldTier(cityEntityId) {
 		if (!cityEntityId) return true;
-		const costs = (typeof GreatBuildings !== 'undefined') ? GreatBuildings.Levels?.[cityEntityId]?.FPCosts : null;
-		if (Array.isArray(costs)) return costs.length > 200;
+		const levelsDict = (typeof GreatBuildings !== 'undefined') ? GreatBuildings.Levels : null;
+		if (levelsDict && typeof levelsDict === 'object') {
+			const costs = levelsDict[cityEntityId]?.FPCosts;
+			return Array.isArray(costs) && costs.length > 200;
+		}
 		return true;
+	}
+
+	function isViewingOtherGbLevel(gb, entity) {
+		if (!gb || gb.isPreviousLevel) return true;
+		if (typeof Parts !== 'undefined' && Parts) {
+			if (Parts.IsPreviousLevel) return true;
+			if (Parts.IsNextLevel) {
+				const inPartsDom = typeof $ === 'function' && $('#OwnPartBoxBody #gbCosts').length > 0;
+				const entLv = parseInt(entity?.level, 10);
+				const partsLv = parseInt(Parts.Level, 10);
+				if (inPartsDom && !Number.isNaN(entLv) && !Number.isNaN(partsLv) && partsLv !== entLv) {
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	function getLiveEntityMaxLevel(entity, isOwnGb) {
+		const directMax = parseInt(entity?.max_level, 10) || 0;
+		if (isOwnGb && entity?.id !== undefined) {
+			const mapMax = parseInt(FH.Main?.CityMapData?.[entity.id]?.max_level, 10) || 0;
+			if (mapMax > directMax) return mapMax;
+		}
+		return directMax;
 	}
 
 	function isGoldTierForLevel(cityEntityId, level, tierRaw, isCurrentOpenGb, rankings) {
 		const lv = parseInt(level, 10) || 0;
-		if (isCurrentOpenGb) {
-			const $tierWrap = $('#OwnPartBoxBody #gbCosts, #OwnPartBoxBody #gbCalc');
-			if ($tierWrap.length > 0) {
-				if ($tierWrap.hasClass('gbTier-gold')) return true;
-				if ($tierWrap.hasClass('gbTier-copper')) return false;
-			}
-			try {
-				if (typeof Parts !== 'undefined' && typeof Parts.GetShownTier === 'function') {
-					return Parts.GetShownTier(0) === 'gold';
-				}
-			} catch (_) {}
-			const curTier = String(FH.Main?.CurrentGB?.Tier || '').trim().toLowerCase();
-			if (curTier === 'gold') return true;
-			if (curTier === 'copper') return false;
-		}
-
 		if (lv <= 100 || !canBuildingHaveGoldTier(cityEntityId)) return false;
 
 		if (Array.isArray(rankings)) {
@@ -133,27 +145,58 @@
 			if (sawCopperBp) return false;
 		}
 
+		if (isCurrentOpenGb) {
+			const $tierWrap = $('#OwnPartBoxBody #gbCosts, #OwnPartBoxBody #gbCalc');
+			if ($tierWrap.length > 0) {
+				if ($tierWrap.hasClass('gbTier-gold')) return true;
+				if ($tierWrap.hasClass('gbTier-copper')) return false;
+			}
+			try {
+				if (typeof Parts !== 'undefined' && typeof Parts.GetShownTier === 'function') {
+					return Parts.GetShownTier(0) === 'gold';
+				}
+			} catch (_) {}
+			const curTier = String(FH.Main?.CurrentGB?.Tier || '').trim().toLowerCase();
+			if (curTier === 'gold') return true;
+			if (curTier === 'copper') return false;
+		}
+
 		const tStr = String(tierRaw || '').trim().toLowerCase();
 		if (tStr.includes('copper')) return false;
 		if (tStr.includes('gold')) return true;
-		return false;
+		if (typeof GreatBuildings !== 'undefined' && typeof GreatBuildings.IsGoldTier === 'function' && cityEntityId) {
+			return Boolean(GreatBuildings.IsGoldTier(cityEntityId, lv));
+		}
+		return Boolean(cityEntityId);
 	}
 
 	function getSlotsCountForGb(cityEntityId, level, isGold, isCurrentOpenGb, rankings) {
 		if (isGold) return 7;
 		if (Array.isArray(rankings)) {
+			let sawAnyReward = false;
 			for (const entry of rankings) {
 				const rk = parseInt(entry?.rank, 10);
-				if (rk >= 6 && rk <= 7 && entry?.reward) {
-					const sp = parseInt(entry.reward.strategy_point_amount, 10) || 0;
-					if (sp > 0 || (Array.isArray(entry.reward.blueprintRewards) && entry.reward.blueprintRewards.length > 0)) {
-						return 7;
+				if (rk >= 1 && entry?.reward) {
+					sawAnyReward = true;
+					if (rk >= 6 && rk <= 7) {
+						const sp = parseInt(entry.reward.strategy_point_amount, 10) || 0;
+						const meds = parseInt(entry.reward.resources?.medals, 10) || 0;
+						if (sp > 0 || meds > 0 || (Array.isArray(entry.reward.blueprintRewards) && entry.reward.blueprintRewards.length > 0)) {
+							return 7;
+						}
 					}
 				}
+			}
+			if (sawAnyReward && rankings.some(e => parseInt(e?.rank, 10) === 5 && e?.reward) && !rankings.some(e => parseInt(e?.rank, 10) >= 6 && e?.reward)) {
+				return 5;
 			}
 		}
 		if (isCurrentOpenGb && typeof Parts !== 'undefined' && (Parts.MaezenSlots === 5 || Parts.MaezenSlots === 7)) {
 			return Parts.MaezenSlots;
+		}
+		const lv = parseInt(level, 10) || 0;
+		if (lv >= 100 && cityEntityId && canBuildingHaveGoldTier(cityEntityId)) {
+			return 7;
 		}
 		return 5;
 	}
