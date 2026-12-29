@@ -32,6 +32,7 @@
 	let ownTablePctCache = {};
 	let ownTableSyncTimer = null;
 	let manualTableOverrideGbKey = '';
+	let guildReduceEnabledGbKey = '';
 	let overviewFilterTimer = null;
 
 	let sharedAudioCtx = null;
@@ -158,6 +159,16 @@
 			#pm-guild-box .pm-chat-note.mine { color: #6ee7b7; }
 			#pm-guild-box .pm-chat-note.warn { color: #fcd34d; }
 			#pm-guild-box .pm-chat-note.unoffered { color: #94a3b8; }
+			#pm-guild-box .pm-overfund-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding: 5px 8px; background: linear-gradient(90deg, rgba(217, 119, 6, 0.34), rgba(180, 83, 9, 0.22)); border-top: 1px solid rgba(251, 191, 36, 0.58); border-bottom: 1px solid rgba(251, 191, 36, 0.58); }
+			#pm-guild-box .pm-overfund-bar.active { background: linear-gradient(90deg, rgba(14, 116, 144, 0.34), rgba(15, 23, 42, 0.78)); border-top-color: rgba(56, 189, 248, 0.55); border-bottom-color: rgba(56, 189, 248, 0.55); }
+			#pm-guild-box .pm-overfund-txt { font-size: 12.5px; font-weight: 800; color: #fef08a; line-height: 1.25; }
+			#pm-guild-box .pm-overfund-bar.active .pm-overfund-txt { color: #bae6fd; }
+			#pm-guild-box .pm-overfund-txt small { font-size: 11.5px; font-weight: 700; color: #fde68a; }
+			#pm-guild-box .pm-overfund-bar.active .pm-overfund-txt small { color: #cbd5e1; }
+			#pm-guild-box .pm-overfund-btn { padding: 3px 9px; border-radius: 4px; font-size: 12px; font-weight: 800; background: rgba(245, 158, 11, 0.32); border: 1.5px solid #fbbf24; color: #fffbeb; cursor: pointer; user-select: none; white-space: nowrap; }
+			#pm-guild-box .pm-overfund-btn:hover { background: rgba(245, 158, 11, 0.5); color: #ffffff; }
+			#pm-guild-box .pm-overfund-btn.active { background: rgba(56, 189, 248, 0.24); border-color: #38bdf8; color: #e0f2fe; }
+			#pm-guild-box .pm-overfund-btn.active:hover { background: rgba(56, 189, 248, 0.4); color: #ffffff; }
 		`;
 		(document.head || document.documentElement).appendChild(style);
 	}

@@ -25,7 +25,7 @@ Zásuvný modul pro **Forge Hammer** (Forge of Empires) pro výpočet 100% jist�
    - Podporuje přepínače násobků pro **Měď** (`2,0` / `Tab`) i **Zlato** (`Tab` / `1,2` / vlastní zlatý bonus / `1,5`) se čtením `%` přímo z tabulky `#OwnPartTable` nebo `#costFactor`.
 4. **🛡️ Cechovní nához & ⭐ Plný nához (`#pm-guild-box`):**
    - Pro členy vlastního cechu a hráče označené hvězdičkou (`★`) zobrazuje bezpečné plné náhozy a kontroluje jejich 100% jištění.
-   - U přehozených nebo těsných VB automaticky krátí nához tak, aby nedošlo k nechtěnému zavření úrovně budovy a zůstalo místo pro nižší pozice.
+   - **V režimu `🛡️ Cechovní nához` (`boxMode === 'guild'`)** zobrazuje ve výchozím stavu vždy **standardní plný nához** (s ochranou proti nechtěnému zavření budovy nebo přeskočení vyšší pozice). Pokud je budova přehozená, vyskočí nad tabulkou výrazná varovná lišta **`⚠️ Bacha, přehozená VB!`** s tlačítkem **`📉 Spočítat krácený nához`**, kterým lze pro aktuálně otevřenou VB jedním klikem zapnout/vypnout krácené náhozy (při přechodu na jinou VB se přepínač automaticky vrací zpět na plný nához).
    - **Integrace cechovních vláken (výhradně pro vlákna z kategorie `Cech` a pouze pro `🛡️ Cechovní nához`):**
      - Živě sleduje vypsané a zamluvené pozice v otevřeném cechovním vlákně (včetně real-time WebSocket zpráv `ConversationService.getNewMessage` i po zavření okna zpráv tlačítkem *Otevřít*): upozorní na pozici zapsanou jiným členem cechu, který ještě nevložil BV (`⚠️ V chatu: <Jméno>`), zvýrazní vlastní zapsanou pozici (`🎯 Tvoje z chatu`) a označí nevypsané pozice (`🔒 Nevypsáno`).
      - Automaticky rozpozná sazbu z názvu cechovního vlákna (např. `1.99x`, `1.9`, `Zlaté 1.5x` vs. `Zlaté 1.2x`) v režimu `Tab`.
@@ -48,8 +48,10 @@ Zásuvný modul pro **Forge Hammer** (Forge of Empires) pro výpočet 100% jist�
 | `src/05a1b-guild-chat-batch.js` | Seskupování dávkových příloh více VB najednou (`2–12` budov pod sebou od téhož majitele), české názvy/zkratky VB (`ck`, `lo`, `ao`, `cdm`, `ta`, `hh` aj.) a rozdělování dávkových zápisů pozic. |
 | `src/05a2-guild-chat-parser.js` | Parsování vypsaných a zamluvených pozic v cechovním chatu (včetně násobků počtu budov `2x`, `6x`, `všude`, pořadových seznamů i řetězců `analyzeGuildConvForGb`). |
 | `src/05a3-guild-chat-resolver.js` | Vyhodnocení stavu otevřené VB vůči cechovnímu vláknu (`resolveGuildChatDetails`, `peekGuildThreadRateForGb`, `peekGuildClaimedPlacesByPlayer`). |
-| `src/05b-guild-ally-solver.js` | Výpočet cechovních a hvězdičkových plných náhozů včetně krácení u přehozených VB (`computeGuildOrAllyState`, `computeOwnOrGuildData`). |
-| `src/06-own-guild-ui.js` | HTML šablony pro `#pm-own-box` a `#pm-guild-box`, napojení na `Parts.CalcBody` a `Calculator.BuildTable`, obsluha jQuery událostí a export `globalThis.PMPodhozy`. |
+| `src/05b-guild-ally-solver.js` | Výpočet cechovních a hvězdičkových náhozů, detekce přehozené VB a přepínatelný režim plného vs. kráceného náhozu v cechu (`computeGuildOrAllyState`, `saveAllySnapshot`). |
+| `src/05c-guild-entry.js` | Sestavení vstupních dat otevřené VB (vlastní / cechovní / hvězdičková `★`), odečet žebříčku investorů, tabulky `%` a sazby vlákna (`computeOwnOrGuildData`). |
+| `src/06-own-guild-ui.js` | HTML šablony pro `#pm-own-box` a `#pm-guild-box` (včetně varovné lišty `⚠️ Bacha, přehozená VB!` a tlačítka `📉 Spočítat krácený nához`) a vykreslení do `#OwnPartBoxBody`. |
+| `src/06b-hooks-boot.js` | Napojení na `Parts.CalcBody` a `Calculator.BuildTable`, obsluha jQuery událostí a export `globalThis.PMPodhozy`. |
 | `pm-podhozy.js` | Výsledný spojený skript v kořeni repozitáře připravený k okamžitému načtení ve Forge Hammeru (generovaný ze `src/*.js` a `bundle.json`). |
 | `.github/workflows/build.yml` | CI/CD workflow Stavitele Aplikací (`PLATFORM_TARGET: "js_bundle"`, kontrola `node --check` na Node 24, publikace `.js`, `.txt`, `version.json` a `SHA256SUMS.txt` do `js-latest` a auditu do `diag-latest`). |
 
@@ -87,7 +89,12 @@ Zásuvný modul pro **Forge Hammer** (Forge of Empires) pro výpočet 100% jist�
 
 ## 5. Deník změn a náměty do budoucna (TODO)
 
-### Poslední stav (2026-12-28)
+### Poslední stav (2026-12-29)
+- **Přepínatelný krácený nához a varování `⚠️ Bacha, přehozená VB!` v režimu Cech (`src/01-head-styles.js`, `src/05b-guild-ally-solver.js`, `src/05c-guild-entry.js`, `src/06-own-guild-ui.js`, `src/06b-hooks-boot.js`):**
+  - V režimu `🛡️ Cechovní nához` (`boxMode === 'guild'`) se u přehozené VB nához už nekrátí automaticky potichu: ve výchozím stavu se vždy zobrazí **standardní plný cechovní nához** (s pojistkou `⛔ Nelze (zavře VB)` / `⛔ Přeskočí P_k`, pokud by samotný plný vklad budovu zavřel nebo přeskočil už obsazenou vyšší pozici).
+  - Jakmile v budově chybí BV pro plné vypsané pozice (s respektováním omezeného výpisu v cechovním chatu, např. `Vypsáno: 1–2`), zobrazí se nad tabulkou výrazná oranžová lišta **`⚠️ Bacha, přehozená VB! (chybí X BV pro plné pozice)`** s tlačítkem **`📉 Spočítat krácený nához`** (a zpětným přepnutím **`🔄 Zpět na plný nához`**). Přepínač je vázán pouze na aktuálně otevřenou VB a úroveň (`ownerId_entityId_level`), takže se u další otevřené budovy automaticky vrátí na výchozí plný nához.
+
+### Předchozí stav (2026-12-28)
 - **Kompletní revize a oprava pojištění vlastních VB, podhozů a rozdělení hráčů/úrovní proti Forge Hammeru 1.15.0 (`src/01-head-styles.js`, `src/02-storage-social.js`, `src/02b-radar-tier.js`, `src/03-snipe-box.js`, `src/04-overview-box.js`, `src/04b-overview-ui.js`, `src/05-own-guild-calc.js`, `src/05a-guild-chat-state.js`, `src/05b-guild-ally-solver.js`, `src/06-own-guild-ui.js`):**
   - **Pojištění vlastních VB (`#pm-own-box`):** nahrazen chybný vzorec `Math.max(targetD, maxR)` přesnou postupnou simulací 1:1 s `#OwnPartTable` (vždy dojistí vyšší obsazené/zamknuté pozice, rozpozná už nepřehoditelný cizí podhoz `zbývá <= vklad`, u přehozené/těsné VB zobrazí `⚠️ P_k plný zavře VB` + `max bez zavření` místo falešného `✅ P4+P5`); doplněn přepínač mědi `Tab | 1,9 | 1,99 | 2,0`, přesná sazba pro zlaté `1,5` i `Tab`, čtení `Parts.Exts` jako cizího příhozu (ne přičtení k náhozu), respektování `Zajistit` / `Důvěřovat`, `P4/P5` za `1 BV` na nízkých úrovních, vizuální odlišení čekajícího doplatku `⏳ Po P1+P2 → P3:` a živé odemykání úrovně (`CityMapData` + `BlueprintService.unlockLevel`).
   - **Rozdělení hráčů a zlatých úrovní:** opravena detekce zlatých VB (`> 100`, `GreatBuildings.IsGoldTier` + `bonuses`) v přehledu podhozů při návštěvě města i seznamu VB a 7 slotů u přechodové úrovně `100 → 101`; opraveno zaseknutí `Parts.IsNextLevel` při přechodu z náhledu `►` do `#gbCalc`; doplněno rozpoznání nového člena cechu z potvrzeného cechovního vlákna i bezpečné zobrazení podhozů u otevřené cizí VB před načtením záložek Sousedi/Přátelé.

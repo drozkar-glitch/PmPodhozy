@@ -39,6 +39,7 @@
 	let ownTablePctCache = {};
 	let ownTableSyncTimer = null;
 	let manualTableOverrideGbKey = '';
+	let guildReduceEnabledGbKey = '';
 	let overviewFilterTimer = null;
 
 	let sharedAudioCtx = null;
@@ -165,6 +166,16 @@
 			#pm-guild-box .pm-chat-note.mine { color: #6ee7b7; }
 			#pm-guild-box .pm-chat-note.warn { color: #fcd34d; }
 			#pm-guild-box .pm-chat-note.unoffered { color: #94a3b8; }
+			#pm-guild-box .pm-overfund-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding: 5px 8px; background: linear-gradient(90deg, rgba(217, 119, 6, 0.34), rgba(180, 83, 9, 0.22)); border-top: 1px solid rgba(251, 191, 36, 0.58); border-bottom: 1px solid rgba(251, 191, 36, 0.58); }
+			#pm-guild-box .pm-overfund-bar.active { background: linear-gradient(90deg, rgba(14, 116, 144, 0.34), rgba(15, 23, 42, 0.78)); border-top-color: rgba(56, 189, 248, 0.55); border-bottom-color: rgba(56, 189, 248, 0.55); }
+			#pm-guild-box .pm-overfund-txt { font-size: 12.5px; font-weight: 800; color: #fef08a; line-height: 1.25; }
+			#pm-guild-box .pm-overfund-bar.active .pm-overfund-txt { color: #bae6fd; }
+			#pm-guild-box .pm-overfund-txt small { font-size: 11.5px; font-weight: 700; color: #fde68a; }
+			#pm-guild-box .pm-overfund-bar.active .pm-overfund-txt small { color: #cbd5e1; }
+			#pm-guild-box .pm-overfund-btn { padding: 3px 9px; border-radius: 4px; font-size: 12px; font-weight: 800; background: rgba(245, 158, 11, 0.32); border: 1.5px solid #fbbf24; color: #fffbeb; cursor: pointer; user-select: none; white-space: nowrap; }
+			#pm-guild-box .pm-overfund-btn:hover { background: rgba(245, 158, 11, 0.5); color: #ffffff; }
+			#pm-guild-box .pm-overfund-btn.active { background: rgba(56, 189, 248, 0.24); border-color: #38bdf8; color: #e0f2fe; }
+			#pm-guild-box .pm-overfund-btn.active:hover { background: rgba(56, 189, 248, 0.4); color: #ffffff; }
 		`;
 		(document.head || document.documentElement).appendChild(style);
 	}
@@ -3629,6 +3640,7 @@
 			hammerLockedPlaces
 		} = ctx;
 
+		const gbIdentityKey = `${ownerId}_${entity.id}_${curLevel}`;
 		const remainingWithoutSelf = actualRemaining + selfContribution;
 
 		function isExtLockedAtIdx(eIdx) {
@@ -3689,6 +3701,17 @@
 		const guildChat = boxMode === 'guild' ? resolveGuildChatDetails(ctx, occupiedByOther, myHeldSlot) : null;
 		const strayOthers = otherInvestors.filter(inv => !usedOtherOrders.has(inv.orderPos));
 		const maxStrayFp = strayOthers.length > 0 ? strayOthers[0].fp : 0;
+
+		function isSlotUnoffered(slotNum) {
+			return Boolean(
+				boxMode === 'guild' &&
+				guildChat &&
+				guildChat.matchedGb &&
+				guildChat.hasExplicitOffer &&
+				guildChat.slots &&
+				guildChat.slots[slotNum]?.isUnoffered
+			);
+		}
 
 		function checkPlaceSecurity(k, X, asNewOther) {
 			const poolRem = asNewOther ? actualRemaining : remainingWithoutSelf;
@@ -3760,18 +3783,19 @@
 			const fullT = targetFp[s];
 			const capT = Math.min(fullT, simUpperCap);
 			const slotSelfFp = (!usedSelfInSim && (s === myHeldSlot || myHeldSlot === null)) ? selfContribution : 0;
-			const lowerFree = planSlots.slice(idxF + 1);
+			const rawLowerFree = planSlots.slice(idxF + 1);
+			const lowerFree = isSlotUnoffered(s) ? rawLowerFree : rawLowerFree.filter(lf => !isSlotUnoffered(lf));
 			const mAfter = lowerFree.length;
 			const sumLowerFull = lowerFree.reduce((acc, lf) => acc + Math.min(targetFp[lf], capT), 0);
 
 			if (simRem <= 1 || capT < 1 || capT < slotSelfFp) {
-				plannedForSlot[s] = { deposit: slotSelfFp, fullTarget: fullT, reduced: false, blockedClose: true };
+				plannedForSlot[s] = { deposit: slotSelfFp, fullTarget: fullT, reduced: false, blockedClose: true, blockedOvertake: false };
 				if (slotSelfFp > 0) { simRem = Math.max(0, simRem - slotSelfFp); usedSelfInSim = true; }
 				continue;
 			}
 
 			if (simRem >= capT + sumLowerFull + 1) {
-				plannedForSlot[s] = { deposit: capT, fullTarget: fullT, reduced: capT < fullT, blockedClose: false };
+				plannedForSlot[s] = { deposit: capT, fullTarget: fullT, reduced: capT < fullT, blockedClose: false, blockedOvertake: false };
 				simRem -= capT;
 				simUpperCap = Math.min(simUpperCap, capT);
 				if (slotSelfFp > 0) usedSelfInSim = true;
@@ -3788,7 +3812,7 @@
 			}
 
 			if (minLock === null) {
-				plannedForSlot[s] = { deposit: slotSelfFp, fullTarget: fullT, reduced: true, blockedClose: true };
+				plannedForSlot[s] = { deposit: slotSelfFp, fullTarget: fullT, reduced: true, blockedClose: true, blockedOvertake: false };
 				if (slotSelfFp > 0) { simRem = Math.max(0, simRem - slotSelfFp); usedSelfInSim = true; }
 				continue;
 			}
@@ -3799,16 +3823,75 @@
 			const chosenX = idealX >= minLock ? idealX : (minLock <= maxKeepAllLower ? minLock : (minLock <= maxNoClose ? minLock : 0));
 
 			if (chosenX <= 0) {
-				plannedForSlot[s] = { deposit: slotSelfFp, fullTarget: fullT, reduced: true, blockedClose: true };
+				plannedForSlot[s] = { deposit: slotSelfFp, fullTarget: fullT, reduced: true, blockedClose: true, blockedOvertake: false };
 				if (slotSelfFp > 0) { simRem = Math.max(0, simRem - slotSelfFp); usedSelfInSim = true; }
 				continue;
 			}
 
-			plannedForSlot[s] = { deposit: chosenX, fullTarget: fullT, reduced: chosenX < fullT, blockedClose: false };
+			plannedForSlot[s] = { deposit: chosenX, fullTarget: fullT, reduced: chosenX < fullT, blockedClose: false, blockedOvertake: false };
 			simRem -= chosenX;
 			simUpperCap = Math.min(simUpperCap, chosenX);
 			if (slotSelfFp > 0) usedSelfInSim = true;
 		}
+
+		const fullPlanForSlot = {};
+		let fullWouldCloseSlot = null;
+		let overtakeHigherSlot = null;
+		for (let idxF = 0; idxF < planSlots.length; idxF++) {
+			const s = planSlots[idxF];
+			const fullT = targetFp[s];
+			const isLowerAfterSelf = Boolean(myHeldSlot !== null && s > myHeldSlot);
+			const slotSelfFp = (!selfFullyDone && !isLowerAfterSelf && (s === myHeldSlot || myHeldSlot === null)) ? selfContribution : 0;
+			const slotPoolRem = (selfFullyDone || isLowerAfterSelf) ? actualRemaining : remainingWithoutSelf;
+			let minUpperOccFp = Infinity;
+			let minUpperOccPlace = null;
+			for (const pAbove of activeSlots) {
+				if (pAbove < s && slotHolder[pAbove]) {
+					if (pAbove === myHeldSlot && !selfFullyDone) continue;
+					const occ = slotHolder[pAbove];
+					const capFromOcc = (!selfFullyDone && !isLowerAfterSelf && selfContribution > 0 && selfOrderPos < occ.orderPos) ? (occ.fp - 1) : occ.fp;
+					if (capFromOcc < minUpperOccFp) {
+						minUpperOccFp = capFromOcc;
+						minUpperOccPlace = pAbove;
+					}
+				}
+			}
+			if (slotPoolRem <= 1 || fullT >= slotPoolRem) {
+				fullPlanForSlot[s] = { deposit: slotSelfFp, fullTarget: fullT, reduced: false, blockedClose: true, blockedOvertake: false };
+				if (fullWouldCloseSlot === null && !isSlotUnoffered(s)) fullWouldCloseSlot = s;
+			} else if (fullT > minUpperOccFp) {
+				fullPlanForSlot[s] = {
+					deposit: slotSelfFp, fullTarget: fullT, reduced: false,
+					blockedClose: false, blockedOvertake: true,
+					blockedHigherPlace: minUpperOccPlace, blockedHigherFp: minUpperOccFp
+				};
+				if (overtakeHigherSlot === null && !isSlotUnoffered(s)) overtakeHigherSlot = s;
+			} else {
+				fullPlanForSlot[s] = { deposit: fullT, fullTarget: fullT, reduced: false, blockedClose: false, blockedOvertake: false };
+			}
+		}
+
+		const hasRestrictedChatOffer = Boolean(
+			boxMode === 'guild' && guildChat && guildChat.matchedGb && guildChat.hasExplicitOffer &&
+			activeSlots.some(p => !isSlotUnoffered(p))
+		);
+		const relevantPlanSlots = hasRestrictedChatOffer
+			? planSlots.filter(s => !isSlotUnoffered(s))
+			: planSlots;
+		const poolForOverfundCheck = (myHeldSlot !== null && !selfFullyDone && relevantPlanSlots.includes(myHeldSlot))
+			? remainingWithoutSelf
+			: actualRemaining;
+		const sumRelevantFull = relevantPlanSlots.reduce((acc, s) => acc + (targetFp[s] || 0), 0);
+		const overfundedMissingFp = relevantPlanSlots.length > 0
+			? Math.max(0, (sumRelevantFull + 1) - poolForOverfundCheck)
+			: 0;
+		const isOverfunded = Boolean(
+			boxMode === 'guild' &&
+			relevantPlanSlots.length > 0 &&
+			(overfundedMissingFp > 0 || overtakeHigherSlot !== null || fullWouldCloseSlot !== null)
+		);
+		const reduceEnabled = (boxMode === 'guild') ? (guildReduceEnabledGbKey === gbIdentityKey) : true;
+		const activePlan = reduceEnabled ? plannedForSlot : fullPlanForSlot;
 
 		const rows = [];
 		let selfHeldSec = null;
@@ -3822,17 +3905,29 @@
 				continue;
 			}
 
-			const pl = plannedForSlot[p];
+			const pl = activePlan[p];
 			const effTarget = pl.deposit;
 			const fullTarget = pl.fullTarget;
 
-			if (p === myHeldSlot && (pl.blockedClose || selfContribution >= effTarget)) {
+			if (p === myHeldSlot && (pl.blockedClose || pl.blockedOvertake || selfContribution >= effTarget)) {
 				const sec = checkPlaceSecurity(p, selfContribution, false);
 				selfHeldSec = sec;
 				rows.push({ place: p, rowType: 'SELF_HELD', baseFp, fullTarget, effTarget: selfContribution, selfContribution, topUp: 0, sec });
 			} else if (myHeldSlot !== null && p > myHeldSlot) {
-				const sec = pl.blockedClose ? { status: 'BLOCKED_CLOSE' } : checkPlaceSecurity(p, effTarget, true);
-				rows.push({ place: p, rowType: 'LOWER_FREE', baseFp, fullTarget, effTarget, reduced: pl.reduced, blockedClose: pl.blockedClose, myHeldSlot, sec });
+				const sec = pl.blockedClose
+					? { status: 'BLOCKED_CLOSE' }
+					: (pl.blockedOvertake ? { status: 'BLOCKED_OVERTAKE', higherPlace: pl.blockedHigherPlace } : checkPlaceSecurity(p, effTarget, true));
+				rows.push({
+					place: p, rowType: 'LOWER_FREE', baseFp, fullTarget, effTarget,
+					reduced: pl.reduced, blockedClose: pl.blockedClose, blockedOvertake: pl.blockedOvertake,
+					blockedHigherPlace: pl.blockedHigherPlace, myHeldSlot, sec
+				});
+			} else if (pl.blockedOvertake) {
+				rows.push({
+					place: p, rowType: 'BLOCKED_OVERTAKE', baseFp, fullTarget, effTarget: 0,
+					blockedHigherPlace: pl.blockedHigherPlace, blockedHigherFp: pl.blockedHigherFp,
+					sec: { status: 'BLOCKED_OVERTAKE', higherPlace: pl.blockedHigherPlace }
+				});
 			} else if (pl.blockedClose || effTarget <= selfContribution) {
 				rows.push({ place: p, rowType: 'BLOCKED_CLOSE', baseFp, fullTarget, effTarget: 0, actualRemaining, sec: { status: 'BLOCKED_CLOSE' } });
 			} else {
@@ -3864,8 +3959,13 @@
 			saveKnownSelfContribs();
 		}
 
-		return { boxMode, rel, lockedLevel: false, ownerId, ownerName, isGold, goldCfg, copperCfg, targetMult: shownMult, tolMult, selfContribution, actualRemaining, guildChat, rows };
+		return {
+			boxMode, rel, lockedLevel: false, gbIdentityKey, ownerId, ownerName, isGold, goldCfg, copperCfg,
+			targetMult: shownMult, tolMult, selfContribution, actualRemaining, guildChat,
+			isOverfunded, overfundedMissingFp, fullWouldCloseSlot, overtakeHigherSlot, reduceEnabled, rows
+		};
 	}
+
 
 	function computeOwnOrGuildData() {
 		const gb = FH.Main?.CurrentGB;
@@ -4097,6 +4197,10 @@
 		if (sec.status === 'BLOCKED_CLOSE') {
 			return `<span class="pm-sec-badge blocked">\u26D4 Nelze (zav\u0159e VB)</span>`;
 		}
+		if (sec.status === 'BLOCKED_OVERTAKE') {
+			const hp = sec.higherPlace ? ` P${sec.higherPlace}` : '';
+			return `<span class="pm-sec-badge blocked">\u26D4 P\u0159esko\u010d\u00ed${hp}</span>`;
+		}
 		if (sec.status === 'LEVELS_GB') {
 			const extra = sec.exceedsRemaining ? ` (max ${FH.HTML.Format(sec.maxPossibleTopUp)})` : '';
 			return `<span class="pm-sec-badge blocked">\u26D4 Zav\u0159elo by VB${extra}</span>`;
@@ -4133,6 +4237,29 @@
 		return `<div class="pm-guild-chat-bar">${parts.join('')}</div>`;
 	}
 
+	function buildGuildOverfundBarHtml(d) {
+		if (!d || d.boxMode !== 'guild' || (!d.isOverfunded && !d.reduceEnabled)) return '';
+		const gbKeyAttr = FH.HTML.escapeHtml(d.gbIdentityKey || '');
+		if (d.reduceEnabled) {
+			const missNote = d.overfundedMissingFp > 0
+				? ` <small>(chyb\u011blo ${FH.HTML.Format(d.overfundedMissingFp)} BV pro pln\u00e9)</small>`
+				: ' <small>(p\u0159ehozen\u00e1 VB)</small>';
+			return `<div class="pm-overfund-bar active"><span class="pm-overfund-txt">\uD83D\uDCC9 Kr\u00e1cen\u00fd n\u00e1hoz zapnut${missNote}</span>` +
+				`<button type="button" class="pm-overfund-btn active" data-gb-key="${gbKeyAttr}" title="Vr\u00e1tit tabulku zp\u011bt na standardn\u00ed pln\u00fd cechovn\u00ed n\u00e1hoz">\uD83D\uDD04 Zp\u011bt na pln\u00fd n\u00e1hoz</button></div>`;
+		}
+		let detailTxt = '';
+		if (d.fullWouldCloseSlot) {
+			const missPart = d.overfundedMissingFp > 0 ? ` \u00B7 chyb\u00ed ${FH.HTML.Format(d.overfundedMissingFp)} BV` : '';
+			detailTxt = ` <small>(pln\u00fd P${d.fullWouldCloseSlot} zav\u0159e VB${missPart})</small>`;
+		} else if (d.overfundedMissingFp > 0) {
+			detailTxt = ` <small>(chyb\u00ed ${FH.HTML.Format(d.overfundedMissingFp)} BV pro pln\u00e9 pozice)</small>`;
+		} else if (d.overtakeHigherSlot) {
+			detailTxt = ` <small>(pln\u00fd P${d.overtakeHigherSlot} p\u0159esko\u010d\u00ed vy\u0161\u0161\u00ed pozici)</small>`;
+		}
+		return `<div class="pm-overfund-bar"><span class="pm-overfund-txt">\u26A0\uFE0F Bacha, p\u0159ehozen\u00e1 VB!${detailTxt}</span>` +
+			`<button type="button" class="pm-overfund-btn" data-gb-key="${gbKeyAttr}" title="Spo\u010d\u00edtat bezpe\u010dn\u00fd kr\u00e1cen\u00fd n\u00e1hoz tak, aby se pozice ve\u0161ly a VB se nezav\u0159ela">\uD83D\uDCC9 Spo\u010d\u00edtat kr\u00e1cen\u00fd n\u00e1hoz</button></div>`;
+	}
+
 	function buildGuildGbBoxHtml(d) {
 		const isAlly = d.boxMode === 'ally';
 		const boxCls = isAlly ? ' class="pm-ally-box"' : '';
@@ -4150,6 +4277,7 @@
 
 		const out = [`<div id="pm-guild-box"${boxCls}><div class="pm-guild-head"><span><span class="pm-guild-title">${titleTxt}</span><span class="${badgeCls}">${badgeTxt}</span><span class="pm-snipe-bonus">(${tierLbl} ${multStr}&times;)</span></span>${rightSwitch}</div>`];
 		if (guildChat) out.push(buildGuildChatBarHtml(guildChat));
+		if (!isAlly && (d.isOverfunded || d.reduceEnabled)) out.push(buildGuildOverfundBarHtml(d));
 		if (d.rows.length === 0) {
 			out.push(`<div class="pm-snipe-empty">V\u0161echny odm\u011bnov\u00e9 pozice jsou u\u017e obsazen\u00e9.</div></div>`);
 			return out.join('');
@@ -4182,9 +4310,14 @@
 			if (row.rowType === 'SELF_HELD') {
 				out.push(`<tr class="bg-blue"><td class="pm-place-cell">\uD83D\uDCCD P${row.place}</td><td class="text-center"><b>Dr\u017e\u00ed\u0161 (${FH.HTML.Format(row.selfContribution)})</b>${chatNoteHtml}</td><td class="text-center">${FH.HTML.Format(row.baseFp)}</td><td class="text-center">${badgeHtml}</td></tr>`);
 			} else if (row.rowType === 'LOWER_FREE') {
-				const freeLbl = row.blockedClose ? 'nelze (1 BV)' : `voln\u00e1 (${FH.HTML.Format(row.effTarget)})`;
+				const freeLbl = row.blockedClose
+					? `pln\u00fd ${FH.HTML.Format(row.fullTarget)} zav\u0159e VB`
+					: (row.blockedOvertake ? `pln\u00fd ${FH.HTML.Format(row.fullTarget)} &gt; P${row.blockedHigherPlace}` : `voln\u00e1 (${FH.HTML.Format(row.effTarget)})`);
 				const trCls = hasHardOtherConflict ? 'text-grey pm-row-chat-taken' : (chatSlot?.isUnoffered ? 'text-grey pm-row-chat-unoffered' : 'text-grey');
 				out.push(`<tr class="${trCls}"><td class="pm-place-cell">P${row.place}</td><td class="text-center"><small>${freeLbl}</small>${chatNoteHtml}</td><td class="text-center">${FH.HTML.Format(row.baseFp)}</td><td class="text-center">${badgeHtml}</td></tr>`);
+			} else if (row.rowType === 'BLOCKED_OVERTAKE') {
+				const trCls = chatSlot?.isUnoffered ? 'text-grey pm-row-chat-unoffered' : 'text-grey';
+				out.push(`<tr class="${trCls}"><td class="pm-place-cell">P${row.place}</td><td class="text-center"><small>pln\u00fd ${FH.HTML.Format(row.fullTarget)} &gt; P${row.blockedHigherPlace} (${FH.HTML.Format(row.blockedHigherFp)})</small>${chatNoteHtml}</td><td class="text-center">${FH.HTML.Format(row.baseFp)}</td><td class="text-center">${badgeHtml}</td></tr>`);
 			} else if (row.rowType === 'BLOCKED_CLOSE') {
 				const trCls = chatSlot?.isUnoffered ? 'text-grey pm-row-chat-unoffered' : 'text-grey';
 				out.push(`<tr class="${trCls}"><td class="pm-place-cell">P${row.place}</td><td class="text-center"><small>pln\u00fd ${FH.HTML.Format(row.fullTarget)} (zb\u00fdv\u00e1 ${FH.HTML.Format(row.actualRemaining)})</small>${chatNoteHtml}</td><td class="text-center">${FH.HTML.Format(row.baseFp)}</td><td class="text-center">${badgeHtml}</td></tr>`);
@@ -4287,6 +4420,7 @@
 		$body.prepend(html);
 	}
 
+
 	function hookCalculators() {
 		if (typeof Parts !== 'undefined' && typeof Parts.CalcBody === 'function' && !Parts.CalcBody.__pmWrapped) {
 			const origCalcBody = Parts.CalcBody;
@@ -4331,6 +4465,14 @@
 			const cur = FH.Storage.getItem(STORAGE_SHOW_ALL_KEY) === 'true';
 			FH.Storage.setItem(STORAGE_SHOW_ALL_KEY, cur ? 'false' : 'true');
 			renderIntoOwnPartBox();
+		});
+
+		$(document).off('click.pmOverfundToggle').on('click.pmOverfundToggle', '#OwnPartBox .pm-overfund-btn', function (e) {
+			e.preventDefault(); e.stopPropagation();
+			const gbKey = String($(this).attr('data-gb-key') || '');
+			if (!gbKey) return;
+			guildReduceEnabledGbKey = (guildReduceEnabledGbKey === gbKey) ? '' : gbKey;
+			refreshActiveBoxInPlace();
 		});
 
 		$(document).off('click.pmOwnNahozCopy').on('click.pmOwnNahozCopy', '#OwnPartBox .pm-own-nahoz-btn', function (e) {
@@ -4386,7 +4528,6 @@
 		$(document).off('click.pmOtherTips').on('click.pmOtherTips', '#OwnPartBox .pm-other-tips-bar', function (e) {
 			e.preventDefault(); e.stopPropagation(); openOrUpdateOverviewWindow();
 		});
-
 
 		$(document).off('click.pmOvCopy').on('click.pmOvCopy', '#pmSnipeOverviewBox .pm-ov-copy-btn', function (e) {
 			e.preventDefault(); e.stopPropagation();
