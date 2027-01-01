@@ -45,7 +45,8 @@ Zásuvný modul pro **Forge Hammer** (Forge of Empires) pro výpočet 100% jist�
 | `src/04b-overview-ui.js` | Normalizace dat ze seznamu VB i návštěvy města, vykreslení a aktualizace plovoucího okna `#pmSnipeOverviewBox`. |
 | `src/05-own-guild-calc.js` | Konfigurace a přepínače násobků (Měď/Zlato), živé čtení `%` ze sloupců `#OwnPartTable` a výpočet pojištění vlastní VB (`computeOwnGbInsuranceState`). |
 | `src/05a-guild-chat-state.js` | Sledování cechovních konverzací (`ConversationService` HTTP + WebSocket), přísné filtrování výhradně na kategorii `Cech` a detekce sazby z názvu vlákna (`detectGuildThreadRate`). |
-| `src/05a1b-guild-chat-batch.js` | Seskupování dávkových příloh více VB najednou (`2–12` budov pod sebou od téhož majitele), české názvy/zkratky VB (`ck`, `lo`, `ao`, `cdm`, `ta`, `hh` aj.) a rozdělování dávkových zápisů pozic. |
+| `src/05a1b-guild-chat-batch.js` | České názvy, zkratky a pořadová označení VB v dávce (`obs`, `kk`/`kat`, `hvl`/`vl`/`lod`, `sro`/`sr`/`sif`, `peg`, `hyd`, `ken`, `alc`, `první`/`horní`, `druhá`/`spodní` aj.) a rozdělování klauzulí pro cílovou VB. |
+| `src/05a1c-guild-chat-batch.js` | Seskupování skutečných dávek více VB najednou (`findOwnerAttachmentBatch`) a párování dávkových zápisů pozic s kontrolou aktuálního levelu (`resolvePoolClaimsForTargetBatchGb`). |
 | `src/05a2-guild-chat-parser.js` | Parsování vypsaných a zamluvených pozic v cechovním chatu (včetně násobků počtu budov `2x`, `6x`, `všude`, pořadových seznamů i řetězců `analyzeGuildConvForGb`). |
 | `src/05a3-guild-chat-resolver.js` | Vyhodnocení stavu otevřené VB vůči cechovnímu vláknu (`resolveGuildChatDetails`, `peekGuildThreadRateForGb`, `peekGuildClaimedPlacesByPlayer`). |
 | `src/05b-guild-ally-solver.js` | Výpočet cechovních a hvězdičkových náhozů, detekce přehozené VB a přepínatelný režim plného vs. kráceného náhozu v cechu (`computeGuildOrAllyState`, `saveAllySnapshot`). |
@@ -89,7 +90,13 @@ Zásuvný modul pro **Forge Hammer** (Forge of Empires) pro výpočet 100% jist�
 
 ## 5. Deník změn a náměty do budoucna (TODO)
 
-### Poslední stav (2026-12-29)
+### Poslední stav (2027-01-01)
+- **Sjednocení chování `🛡️ Cechovní nához` u 2 a více budov ve vlákně s 1 budovou (`src/05a-guild-chat-state.js`, `src/05a1b-guild-chat-batch.js`, `src/05a1c-guild-chat-batch.js`, `src/05a2-guild-chat-parser.js`, `src/05a3-guild-chat-resolver.js`):**
+  - Zpřesněno seskupování dávky `findOwnerAttachmentBatch`: dvě samostatné budovy téhož hráče (např. ve vlákně `(1/1)`), mezi nimiž už psali jiní spoluhráči nebo měla první budova vlastní uzavřený výpis pozic (`1-5`), se už falešně nespojují do `📦 Dávka 1/2`, ale každá se vyhodnotí samostatně jako 1 budova.
+  - V `didSelfAlreadyHoldInOtherBatchGb` doplněna kontrola shody aktuálního levelu (`rec.level === batchItem.level`), aby staré příspěvky z minulých levelů téže budovy v `knownSelfContribs` / `inspectedGbs` nikdy nesmazaly vlastní zapsanou pozici (`🎯 StrongBow: P4` / `🎯 V chatu: StrongBow`) v dávce 2+ budov.
+  - U dávky 2+ budov sjednocena podpora odmazávacího řetízku pozic (`1 2 3 4 5` → `2 3 4 5` → … → `5`), více pozic jednoho hráče bez vzájemného přepisování (`claimsList`), prodloužena paměť zavřeného cechovního vlákna na `45 min` a doplněny české zkratky i pořadová označení budov (`obs`, `kk`/`kat`, `hvl`/`lod`, `sro`/`sr`/`sif`, `peg`, `hyd`, `ken`, `alc`/`alk`, `bab`, `krak`, `iv`, `první`/`horní`, `druhá`/`spodní`).
+
+### Předchozí stav (2026-12-29)
 - **Přepínatelný krácený nához a varování `⚠️ Bacha, přehozená VB!` v režimu Cech (`src/01-head-styles.js`, `src/05b-guild-ally-solver.js`, `src/05c-guild-entry.js`, `src/06-own-guild-ui.js`, `src/06b-hooks-boot.js`):**
   - V režimu `🛡️ Cechovní nához` (`boxMode === 'guild'`) se u přehozené VB nához už nekrátí automaticky potichu: ve výchozím stavu se vždy zobrazí **standardní plný cechovní nához** (s pojistkou `⛔ Nelze (zavře VB)` / `⛔ Přeskočí P_k`, pokud by samotný plný vklad budovu zavřel nebo přeskočil už obsazenou vyšší pozici).
   - Jakmile v budově chybí BV pro plné vypsané pozice (s respektováním omezeného výpisu v cechovním chatu, např. `Vypsáno: 1–2`), zobrazí se nad tabulkou výrazná oranžová lišta **`⚠️ Bacha, přehozená VB! (chybí X BV pro plné pozice)`** s tlačítkem **`📉 Spočítat krácený nához`** (a zpětným přepnutím **`🔄 Zpět na plný nához`**). Přepínač je vázán pouze na aktuálně otevřenou VB a úroveň (`ownerId_entityId_level`), takže se u další otevřené budovy automaticky vrátí na výchozí plný nához.

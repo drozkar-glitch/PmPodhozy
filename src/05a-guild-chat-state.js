@@ -4,7 +4,7 @@
 	const MAX_GUILD_CHAT_MESSAGES = 120;
 	const MAX_RECENT_GUILD_CONVS = 8;
 	const GUILD_THREAD_RATE_FALLBACK_MS = 25000;
-	const GUILD_THREAD_MATCH_MAX_AGE_MS = 10 * 60 * 1000;
+	const GUILD_THREAD_MATCH_MAX_AGE_MS = 45 * 60 * 1000;
 
 	const guildConvMetaById = new Map();
 	const recentGuildConvsById = new Map();

@@ -2277,7 +2277,7 @@
 	const MAX_GUILD_CHAT_MESSAGES = 120;
 	const MAX_RECENT_GUILD_CONVS = 8;
 	const GUILD_THREAD_RATE_FALLBACK_MS = 25000;
-	const GUILD_THREAD_MATCH_MAX_AGE_MS = 10 * 60 * 1000;
+	const GUILD_THREAD_MATCH_MAX_AGE_MS = 45 * 60 * 1000;
 
 	const guildConvMetaById = new Map();
 	const recentGuildConvsById = new Map();
@@ -2727,12 +2727,13 @@
 	]);
 
 	const EXTRA_GB_NICKNAMES = [
+		{ match: 'observator', short: ['obs'], words: ['observ'] },
 		{ match: 'casska', short: ['ck'], words: ['cask', 'cassk', 'katedral'] },
 		{ match: 'letajici ostrov', short: ['lo'], words: ['ostrov'] },
 		{ match: 'arkticka oranzerie', short: ['ao'], words: ['oranz'] },
 		{ match: 'castel del monte', short: ['cdm'], words: ['castel', 'kastel', 'monte'] },
 		{ match: 'socha dia', short: ['sd'], words: ['diov', 'zeus', 'dia'] },
-		{ match: 'alcatraz', short: [], words: ['alca', 'alka', 'alcatraz'] },
+		{ match: 'alcatraz', short: ['alc', 'alk'], words: ['alca', 'alka', 'alcatraz'] },
 		{ match: 'terakotova armada', short: ['ta'], words: ['terakot', 'tera'] },
 		{ match: 'hrad himeji', short: ['hh'], words: ['himeji', 'himej'] },
 		{ match: 'modra galaxie', short: ['mg'], words: ['galax'] },
@@ -2742,18 +2743,24 @@
 		{ match: 'mys canaveral', short: ['mc'], words: ['canaveral', 'mys'] },
 		{ match: 'alexandrijsky majak', short: ['am'], words: ['majak', 'alexandr'] },
 		{ match: 'hagia sophia', short: ['hs'], words: ['hagi', 'sophi'] },
-		{ match: 'babylonska vez', short: [], words: ['babylon', 'babyl'] },
+		{ match: 'babylonska vez', short: ['bab'], words: ['babylon', 'babyl'] },
 		{ match: 'destny prales', short: ['dp'], words: ['prales'] },
 		{ match: 'semenna banka', short: ['sb'], words: ['semenn', 'semenk'] },
 		{ match: 'projekt virgo', short: ['pv'], words: ['virgo'] },
 		{ match: 'hvezdny pozorovatel', short: ['hp'], words: ['pozorovatel'] },
 		{ match: 'jadro umele inteligence', short: ['jui', 'ai'], words: ['jadro'] },
-		{ match: 'pegas', short: [], words: ['pegas'] },
-		{ match: 'hydra', short: [], words: ['hydr'] },
-		{ match: 'kentaur', short: [], words: ['kentaur'] },
-		{ match: 'sifon roztristeneho', short: ['sro'], words: ['sifon'] },
-		{ match: 'katalyzator', short: [], words: ['katalyz', 'katal'] },
-		{ match: 'valecna lod', short: ['vl'], words: ['valecn'] }
+		{ match: 'kraken', short: ['krak'], words: ['kraken'] },
+		{ match: 'inovacni vez', short: ['iv'], words: ['inovac'] },
+		{ match: 'frontenac', short: ['cf', 'chf'], words: ['frontenac', 'front'] },
+		{ match: 'atomium', short: ['atom'], words: ['atomi'] },
+		{ match: 'dynamicka vez', short: ['dv'], words: ['dynamick'] },
+		{ match: 'vez smiru', short: ['vs'], words: ['smir'] },
+		{ match: 'pegas', short: ['peg'], words: ['pegas'] },
+		{ match: 'hydra', short: ['hyd'], words: ['hydr'] },
+		{ match: 'kentaur', short: ['ken'], words: ['kentaur'] },
+		{ match: 'sifon roztristeneho', short: ['sro', 'sr', 'sif'], words: ['sifon', 'roztrist'] },
+		{ match: 'katalyzator', short: ['kk', 'kat'], words: ['katalyz', 'katal'] },
+		{ match: 'valecna lod', short: ['hvl', 'vl', 'lod'], words: ['valecn', 'hvezdn'] }
 	];
 
 	function extractGbAttachmentInfo(msg) {
@@ -2864,6 +2871,36 @@
 		return spans;
 	}
 
+	function findBatchOrdinalSpans(normText, idx, batchSize) {
+		const spans = [];
+		const hasDigits = /\d/.test(normText);
+		const patterns = [];
+		if (idx === 0) {
+			patterns.push(/\b(horni)\b/g);
+			if (hasDigits) patterns.push(/\b(prvni)\b/g);
+			patterns.push(/(?:^|\s)(1\s*\.)(?=\s*(?:vb|budov\w*|(?:p\s*)?[1-7]\b))/g);
+		} else if (idx === 1) {
+			if (batchSize === 2) patterns.push(/\b(spodni|dolni|posledni)\b/g);
+			else patterns.push(/\b(prostredni)\b/g);
+			if (hasDigits) patterns.push(/\b(druh[aey])\b/g);
+			patterns.push(/(?:^|\s)(2\s*\.)(?=\s*(?:vb|budov\w*|(?:p\s*)?[1-7]\b))/g);
+		} else if (idx === 2) {
+			if (batchSize === 3) patterns.push(/\b(spodni|dolni|posledni)\b/g);
+			if (hasDigits) patterns.push(/\b(treti)\b/g);
+			patterns.push(/(?:^|\s)(3\s*\.)(?=\s*(?:vb|budov\w*|(?:p\s*)?[1-7]\b))/g);
+		} else if (idx === batchSize - 1) {
+			patterns.push(/\b(spodni|dolni|posledni)\b/g);
+		}
+		for (const re of patterns) {
+			let m;
+			while ((m = re.exec(normText)) !== null) {
+				const st = m.index + (m[0].length - m[1].length);
+				spans.push({ start: st, end: st + m[1].length, token: m[1] });
+			}
+		}
+		return spans;
+	}
+
 	function extractClauseForTargetGb(rawText, targetItem, batchItems) {
 		const normText = normChatMatchText(rawText);
 		if (!normText) return { scope: 'none', text: '' };
@@ -2871,24 +2908,31 @@
 			return { scope: 'batch', text: rawText };
 		}
 
-		const distinctProfiles = new Map();
-		for (const item of batchItems) {
-			if (item?.profile && !distinctProfiles.has(item.profile.typeKey)) {
-				distinctProfiles.set(item.profile.typeKey, item.profile);
-			}
+		const targetIdx = batchItems.indexOf(targetItem);
+		const hitsByIdx = new Map();
+		for (let idx = 0; idx < batchItems.length; idx++) {
+			const it = batchItems[idx];
+			if (!it?.profile) continue;
+			const sp = [
+				...findProfileSpansInText(normText, it.profile),
+				...findBatchOrdinalSpans(normText, idx, batchItems.length)
+			].sort((a, b) => a.start - b.start);
+			if (sp.length > 0) hitsByIdx.set(idx, sp);
 		}
-
-		const hitsByType = new Map();
-		for (const [tKey, prof] of distinctProfiles.entries()) {
-			const sp = findProfileSpansInText(normText, prof);
-			if (sp.length > 0) hitsByType.set(tKey, sp);
-		}
-		if (hitsByType.size === 0) {
+		if (hitsByIdx.size === 0) {
 			return { scope: 'batch', text: rawText };
 		}
 
 		const targetKey = targetItem.profile.typeKey;
-		if (!hitsByType.has(targetKey)) {
+		const matchingIdxs = [];
+		for (const [idx, sp] of hitsByIdx.entries()) {
+			if (idx === targetIdx || (targetIdx < 0 && batchItems[idx]?.profile?.typeKey === targetKey)) {
+				matchingIdxs.push(idx);
+			} else if (batchItems[idx]?.profile?.typeKey === targetKey && findProfileSpansInText(normText, targetItem.profile).length > 0) {
+				matchingIdxs.push(idx);
+			}
+		}
+		if (matchingIdxs.length === 0) {
 			return { scope: 'other', text: null };
 		}
 
@@ -2900,15 +2944,19 @@
 			return out.trim();
 		};
 
-		if (hitsByType.size === 1) {
-			return { scope: 'direct', text: stripSpans(normText, hitsByType.get(targetKey)) };
+		const distinctHitKeys = new Set(Array.from(hitsByIdx.keys()).map(i => `${batchItems[i]?.profile?.typeKey || i}_${findBatchOrdinalSpans(normText, i, batchItems.length).length > 0 ? i : 't'}`));
+		if (distinctHitKeys.size === 1) {
+			return { scope: 'direct', text: stripSpans(normText, hitsByIdx.get(matchingIdxs[0])) };
 		}
 
 		const segments = normText.split(/[,;/|\n]+/);
 		if (segments.length > 1) {
 			const matchingSegs = [];
 			for (const seg of segments) {
-				const tSpans = findProfileSpansInText(seg, targetItem.profile);
+				const tSpans = [
+					...findProfileSpansInText(seg, targetItem.profile),
+					...(targetIdx >= 0 ? findBatchOrdinalSpans(seg, targetIdx, batchItems.length) : [])
+				];
 				if (tSpans.length > 0) matchingSegs.push(stripSpans(seg, tSpans));
 			}
 			if (matchingSegs.length > 0) {
@@ -2917,8 +2965,9 @@
 		}
 
 		const allSpans = [];
-		for (const [tKey, spList] of hitsByType.entries()) {
-			for (const sp of spList) allSpans.push({ typeKey: tKey, start: sp.start, end: sp.end });
+		for (const [idx, spList] of hitsByIdx.entries()) {
+			const isTarget = matchingIdxs.includes(idx);
+			for (const sp of spList) allSpans.push({ isTarget, start: sp.start, end: sp.end });
 		}
 		allSpans.sort((a, b) => a.start - b.start);
 		const prefixBeforeFirst = normText.slice(0, allSpans[0].start);
@@ -2926,13 +2975,14 @@
 
 		const pieces = [];
 		for (let i = 0; i < allSpans.length; i++) {
-			if (allSpans[i].typeKey !== targetKey) continue;
+			if (!allSpans[i].isTarget) continue;
 			const segStart = numbersBeforeAlias ? (i > 0 ? allSpans[i - 1].end : 0) : allSpans[i].end;
 			const segEnd = numbersBeforeAlias ? allSpans[i].start : ((i + 1) < allSpans.length ? allSpans[i + 1].start : normText.length);
 			pieces.push(normText.slice(segStart, segEnd));
 		}
 		return { scope: 'direct', text: pieces.join(' ').trim() };
 	}
+
 
 	function findOwnerAttachmentBatch(msgs, anchorIdx, ownerId) {
 		const makeItem = (idx) => {
@@ -2951,33 +3001,51 @@
 		const centerItem = makeItem(anchorIdx);
 		if (!centerItem) return { items: [], targetBatchPos: 0, startMsgIdx: anchorIdx, endMsgIdx: anchorIdx };
 
+		const canBridgeOwnerNote = (noteMsg, adjProfileA, adjProfileB) => {
+			if (!noteMsg || noteMsg.senderId !== ownerId) return false;
+			const nt = normChatMatchText(noteMsg.text || '');
+			if (!nt) return false;
+			if (/\b(vsude|oboje|obe|vsechny|vsech|komplet|\d+\s*x)\b/.test(nt)) return true;
+			if (adjProfileA && findProfileSpansInText(nt, adjProfileA).length > 0) return true;
+			if (adjProfileB && findProfileSpansInText(nt, adjProfileB).length > 0) return true;
+			return false;
+		};
+
 		const before = [];
-		let gap = 0;
+		let pendingNote = null;
+		let prevProfile = centerItem.profile;
 		for (let i = anchorIdx - 1; i >= 0 && before.length < 11; i--) {
 			const info = extractGbAttachmentInfo(msgs[i]);
 			if (info) {
 				if (info.ownerId !== ownerId) break;
-				before.push(makeItem(i));
-				gap = 0;
+				const cand = makeItem(i);
+				if (pendingNote && !canBridgeOwnerNote(pendingNote, cand.profile, prevProfile)) break;
+				before.push(cand);
+				prevProfile = cand.profile;
+				pendingNote = null;
 				continue;
 			}
-			gap++;
-			if (gap > 2) break;
+			if (msgs[i]?.senderId !== ownerId || pendingNote !== null) break;
+			pendingNote = msgs[i];
 		}
 		before.reverse();
 
 		const after = [];
-		gap = 0;
+		pendingNote = null;
+		prevProfile = centerItem.profile;
 		for (let i = anchorIdx + 1; i < msgs.length && (before.length + 1 + after.length) < 12; i++) {
 			const info = extractGbAttachmentInfo(msgs[i]);
 			if (info) {
 				if (info.ownerId !== ownerId) break;
-				after.push(makeItem(i));
-				gap = 0;
+				const cand = makeItem(i);
+				if (pendingNote && !canBridgeOwnerNote(pendingNote, prevProfile, cand.profile)) break;
+				after.push(cand);
+				prevProfile = cand.profile;
+				pendingNote = null;
 				continue;
 			}
-			gap++;
-			if (gap > 2) break;
+			if (msgs[i]?.senderId !== ownerId || pendingNote !== null) break;
+			pendingNote = msgs[i];
 		}
 
 		const items = [...before, centerItem, ...after];
@@ -2996,18 +3064,22 @@
 			for (const rec of Object.values(knownSelfContribs || {})) {
 				if (!rec || parseInt(rec.ownerId, 10) !== ownerId) continue;
 				if (parseInt(rec.selfPlace, 10) !== place) continue;
+				const recLv = parseInt(rec.level, 10) || 0;
+				const levelOk = (batchItem.level === null || !(batchItem.level > 0) || (recLv > 0 && recLv === batchItem.level));
+				if (!levelOk) continue;
 				const sameEntity = batchItem.entityId > 0 && parseInt(rec.entityId, 10) === batchItem.entityId;
-				const sameCityType = batchItem.cityEntityId && rec.cityEntityId === batchItem.cityEntityId &&
-					(batchItem.level === null || rec.level === batchItem.level);
+				const sameCityType = Boolean(batchItem.cityEntityId && rec.cityEntityId === batchItem.cityEntityId);
 				if (sameEntity || sameCityType) return true;
 			}
 			for (const [k, snap] of Object.entries(inspectedGbs || {})) {
 				if (!snap || !k.startsWith(`${ownerId}_`)) continue;
 				if (parseInt(snap.selfPlace, 10) !== place || !(snap.selfFp > 0)) continue;
+				const snapLv = parseInt(snap.level, 10) || 0;
+				const levelOk = (batchItem.level === null || !(batchItem.level > 0) || (snapLv > 0 && snapLv === batchItem.level));
+				if (!levelOk) continue;
 				const snapEntId = parseInt(k.split('_')[1], 10) || 0;
 				const sameEntity = batchItem.entityId > 0 && snapEntId === batchItem.entityId;
-				const sameCityType = batchItem.cityEntityId && snap.cityEntityId === batchItem.cityEntityId &&
-					(batchItem.level === null || snap.level === batchItem.level);
+				const sameCityType = Boolean(batchItem.cityEntityId && snap.cityEntityId === batchItem.cityEntityId);
 				if (sameEntity || sameCityType) return true;
 			}
 		} catch (_) {}
@@ -3019,7 +3091,16 @@
 		const targetPos = batch.targetBatchPos;
 		const ownerId = batch.items[targetPos]?.ownerId || 0;
 		const targetDirectMap = directByBatchPos[targetPos] || new Map();
-		const outBySender = new Map(targetDirectMap);
+		const outMap = new Map();
+		for (const dc of targetDirectMap.values()) {
+			outMap.set(`${dc.playerId}_${dc.place}`, dc);
+		}
+		let myLiveHeldOnTarget = 0;
+		if (myId > 0 && liveState?.holderByPlace) {
+			for (const [pl, pid] of liveState.holderByPlace.entries()) {
+				if (pid === myId && (myLiveHeldOnTarget === 0 || pl < myLiveHeldOnTarget)) myLiveHeldOnTarget = pl;
+			}
+		}
 
 		for (let p = 1; p <= slotsCount; p++) {
 			const tokens = (poolTokensByPlace.get(p) || []).slice();
@@ -3077,7 +3158,15 @@
 			}
 			const withinBatchCapacity = tokens.length <= freeBatchSlots;
 
-			for (let k = 0; k < batchSize; k++) {
+			const assignOrder = [];
+			if (myLiveHeldOnTarget > 0 && myLiveHeldOnTarget !== p) {
+				for (let k = 0; k < batchSize; k++) if (k !== targetPos) assignOrder.push(k);
+				assignOrder.push(targetPos);
+			} else {
+				for (let k = 0; k < batchSize; k++) assignOrder.push(k);
+			}
+
+			for (const k of assignOrder) {
 				if (gbAssigned[k]) continue;
 				const nextIdx = tokens.findIndex((_, idx) => !usedTokenIdx.has(idx));
 				if (nextIdx < 0) break;
@@ -3088,7 +3177,7 @@
 			const chosen = gbAssigned[targetPos];
 			if (chosen && !chosen.direct && chosen.playerId > 0) {
 				if (!chosen.fulfilledLive || (chosen.playerId === myId && chosen.hasChatToken)) {
-					outBySender.set(chosen.playerId, {
+					outMap.set(`${chosen.playerId}_${p}`, {
 						playerId: chosen.playerId,
 						playerName: chosen.playerName,
 						isSelf: chosen.playerId === myId,
@@ -3098,21 +3187,21 @@
 				}
 			}
 
-			if (liveHolderPid === 0 && !chosen?.direct && !selfUsedInOtherBatchGb) {
-				const anyUnusedOrElsewhereSelf = tokens.find(t => t.isSelf);
-				if (anyUnusedOrElsewhereSelf && !outBySender.has(myId)) {
-					outBySender.set(myId, {
-						playerId: myId,
-						playerName: anyUnusedOrElsewhereSelf.playerName,
-						isSelf: true,
-						place: p,
-						sharedBatchOk: withinBatchCapacity
-					});
-				}
+			const unusedSelfToken = tokens.find((t, idx) => !usedTokenIdx.has(idx) && t.isSelf);
+			const anySelfToken = tokens.find(t => t.isSelf);
+			const selfCanAlsoTargetHere = myLiveHeldOnTarget === 0 || myLiveHeldOnTarget === p || Boolean(unusedSelfToken);
+			if (liveHolderPid === 0 && !chosen?.direct && !selfUsedInOtherBatchGb && selfCanAlsoTargetHere && anySelfToken && !outMap.has(`${myId}_${p}`)) {
+				outMap.set(`${myId}_${p}`, {
+					playerId: myId,
+					playerName: anySelfToken.playerName,
+					isSelf: true,
+					place: p,
+					sharedBatchOk: withinBatchCapacity
+				});
 			}
 		}
 
-		return outBySender;
+		return Array.from(outMap.values());
 	}
 
 
@@ -3253,7 +3342,48 @@
 				}
 			};
 
-			let remainingTracker = null;
+			const setDirectClaim = (k, senderId, senderName, place) => {
+				if (k < 0 || k >= batchSize || !(place >= 1 && place <= slotsCount)) return;
+				directByBatchPos[k].set(`${senderId}_${place}`, {
+					playerId: senderId,
+					playerName: senderName,
+					isSelf: senderId === myId,
+					place
+				});
+			};
+			const clearDirectClaimsForSender = (k, senderId) => {
+				if (k < 0 || k >= batchSize) return;
+				for (const key of Array.from(directByBatchPos[k].keys())) {
+					if (key.startsWith(`${senderId}_`)) directByBatchPos[k].delete(key);
+				}
+			};
+			const remainingTrackerByPos = Array.from({ length: batchSize }, () => null);
+			const chainActiveByPos = Array.from({ length: batchSize }, () => false);
+			const addPoolClaim = (senderId, senderName, place, copies) => {
+				if (!(place >= 1 && place <= slotsCount)) return;
+				if (!poolTokensByPlace.has(place)) poolTokensByPlace.set(place, []);
+				const list = poolTokensByPlace.get(place);
+				for (let c = 0; c < copies; c++) {
+					list.push({ playerId: senderId, playerName: senderName, isSelf: senderId === myId, place });
+				}
+			};
+			const tryConsumeChainSubtraction = (k, parsedPlaces) => {
+				const minLen = chainActiveByPos[k] ? 1 : 2;
+				if (parsedPlaces.length < minLen) return null;
+				const baseSet = remainingTrackerByPos[k] || (offeredSet.size > 0 ? new Set(offeredSet) : null);
+				if (baseSet && parsedPlaces.every(x => baseSet.has(x)) && (baseSet.size - parsedPlaces.length) === 1) {
+					const newSet = new Set(parsedPlaces);
+					let removedPlace = null;
+					for (const bp of baseSet) { if (!newSet.has(bp)) removedPlace = bp; }
+					if (removedPlace !== null) {
+						remainingTrackerByPos[k] = newSet;
+						chainActiveByPos[k] = true;
+						return removedPlace;
+					}
+				}
+				return null;
+			};
+
 			for (let i = batch.startMsgIdx; i < msgs.length; i++) {
 				const m = msgs[i];
 				const attInfo = extractGbAttachmentInfo(m);
@@ -3279,7 +3409,10 @@
 				if (m.senderId === ownerId) {
 					if (clauseRes.scope !== 'other') {
 						if (applyOwnerOfferMsg(clauseRes.text ?? m.text, clauseRes.scope === 'direct')) {
-							remainingTracker = !isMultiBatch ? new Set(offeredSet) : null;
+							for (let k = 0; k < batchSize; k++) {
+								remainingTrackerByPos[k] = new Set(offeredSet);
+								chainActiveByPos[k] = false;
+							}
 						}
 					}
 					continue;
@@ -3293,9 +3426,22 @@
 						matchedAnySpecificGb = true;
 						const pk = parseGuildChatPositions(ck.text ?? '', slotsCount, 'claim', { ...baseHints, directClause: true });
 						if (pk.isCancel && pk.places.length === 0) {
-							directByBatchPos[k].delete(m.senderId);
+							clearDirectClaimsForSender(k, m.senderId);
 						} else if (pk.places.length === 1) {
-							directByBatchPos[k].set(m.senderId, { playerId: m.senderId, playerName: m.senderName, isSelf: m.senderId === myId, place: pk.places[0] });
+							const removed1 = tryConsumeChainSubtraction(k, pk.places);
+							const p = removed1 !== null ? removed1 : pk.places[0];
+							setDirectClaim(k, m.senderId, m.senderName, p);
+							if (removed1 === null && remainingTrackerByPos[k]) remainingTrackerByPos[k].delete(p);
+						} else if (pk.places.length >= 2) {
+							const removed = tryConsumeChainSubtraction(k, pk.places);
+							if (removed !== null) {
+								setDirectClaim(k, m.senderId, m.senderName, removed);
+							} else if (pk.places.length <= 3) {
+								for (const p of pk.places) {
+									setDirectClaim(k, m.senderId, m.senderName, p);
+									if (remainingTrackerByPos[k]) remainingTrackerByPos[k].delete(p);
+								}
+							}
 						}
 					}
 					if (matchedAnySpecificGb) continue;
@@ -3304,61 +3450,69 @@
 				const evalText = clauseRes.text ?? m.text;
 				const parsed = parseGuildChatPositions(evalText, slotsCount, 'claim', { ...baseHints, directClause: false });
 				if (parsed.isCancel && parsed.places.length === 0) {
-					for (let k = 0; k < batchSize; k++) directByBatchPos[k].delete(m.senderId);
+					for (let k = 0; k < batchSize; k++) clearDirectClaimsForSender(k, m.senderId);
 					removeSenderFromPools(m.senderId);
 					continue;
 				}
 
 				if (!isMultiBatch) {
 					if (parsed.places.length === 1) {
-						const p = parsed.places[0];
-						directByBatchPos[0].set(m.senderId, { playerId: m.senderId, playerName: m.senderName, isSelf: m.senderId === myId, place: p });
-						if (remainingTracker) remainingTracker.delete(p);
+						const removed1 = tryConsumeChainSubtraction(0, parsed.places);
+						const p = removed1 !== null ? removed1 : parsed.places[0];
+						setDirectClaim(0, m.senderId, m.senderName, p);
+						if (removed1 === null && remainingTrackerByPos[0]) remainingTrackerByPos[0].delete(p);
 					} else if (parsed.places.length >= 2) {
-						const baseSet = remainingTracker || (offeredSet.size > 0 ? new Set(offeredSet) : null);
-						if (baseSet && parsed.places.every(x => baseSet.has(x)) && (baseSet.size - parsed.places.length) === 1) {
-							const newSet = new Set(parsed.places);
-							let removedPlace = null;
-							for (const bp of baseSet) { if (!newSet.has(bp)) removedPlace = bp; }
-							if (removedPlace !== null) {
-								directByBatchPos[0].set(m.senderId, { playerId: m.senderId, playerName: m.senderName, isSelf: m.senderId === myId, place: removedPlace });
-								remainingTracker = newSet;
+						const removedPlace = tryConsumeChainSubtraction(0, parsed.places);
+						if (removedPlace !== null) {
+							setDirectClaim(0, m.senderId, m.senderName, removedPlace);
+						} else if (parsed.places.length <= 2) {
+							for (const p of parsed.places) {
+								setDirectClaim(0, m.senderId, m.senderName, p);
+								if (remainingTrackerByPos[0]) remainingTrackerByPos[0].delete(p);
 							}
 						}
 					}
 					continue;
 				}
 
-				if (parsed.sequencePlaces.length === batchSize && !parsed.appliesToAllBatch && parsed.repeatCount === 1) {
-					for (let k = 0; k < batchSize; k++) {
-						const seqPlace = parsed.sequencePlaces[k];
-						if (seqPlace >= 1 && seqPlace <= slotsCount) {
-							directByBatchPos[k].set(m.senderId, { playerId: m.senderId, playerName: m.senderName, isSelf: m.senderId === myId, place: seqPlace });
+				if (parsed.appliesToAllBatch || parsed.repeatCount >= batchSize) {
+					for (const p of parsed.places) {
+						for (let k = 0; k < batchSize; k++) {
+							setDirectClaim(k, m.senderId, m.senderName, p);
+							if (remainingTrackerByPos[k]) remainingTrackerByPos[k].delete(p);
 						}
 					}
 					continue;
 				}
 
-				if (parsed.places.length === 1) {
-					const p = parsed.places[0];
-					const copies = parsed.appliesToAllBatch ? batchSize : Math.min(batchSize, Math.max(1, parsed.repeatCount));
-					if (copies >= batchSize) {
-						for (let k = 0; k < batchSize; k++) {
-							directByBatchPos[k].set(m.senderId, { playerId: m.senderId, playerName: m.senderName, isSelf: m.senderId === myId, place: p });
-						}
+				if (parsed.sequencePlaces.length === batchSize && parsed.repeatCount === 1) {
+					const removed0 = parsed.places.length >= 2 ? tryConsumeChainSubtraction(targetPos, parsed.places) : null;
+					if (removed0 !== null) {
+						addPoolClaim(m.senderId, m.senderName, removed0, 1);
 					} else {
-						if (!poolTokensByPlace.has(p)) poolTokensByPlace.set(p, []);
-						const list = poolTokensByPlace.get(p);
-						for (let c = 0; c < copies; c++) {
-							list.push({ playerId: m.senderId, playerName: m.senderName, isSelf: m.senderId === myId, place: p });
+						for (let k = 0; k < batchSize; k++) {
+							const seqPlace = parsed.sequencePlaces[k];
+							if (seqPlace >= 1 && seqPlace <= slotsCount) {
+								setDirectClaim(k, m.senderId, m.senderName, seqPlace);
+							}
 						}
+					}
+					continue;
+				}
+
+				if (parsed.places.length >= 1) {
+					const removedChain = tryConsumeChainSubtraction(targetPos, parsed.places);
+					const claimPlaces = removedChain !== null ? [removedChain] : (parsed.places.length <= 2 ? parsed.places : []);
+					const copies = Math.min(batchSize, Math.max(1, parsed.repeatCount));
+					for (const p of claimPlaces) {
+						addPoolClaim(m.senderId, m.senderName, p, copies);
 					}
 				}
 			}
 
 			if (!hasExplicitOffer && batch.startMsgIdx > 0) {
 				const prevMsg = msgs[batch.startMsgIdx - 1];
-				if (prevMsg.senderId === ownerId && !prevMsg.attachment && prevMsg.text && prevMsg.text.length <= 32) {
+				if (prevMsg.senderId === ownerId && !prevMsg.attachment && prevMsg.text && prevMsg.text.length <= 80) {
 					const preClause = (isMultiBatch && targetItem)
 						? extractClauseForTargetGb(prevMsg.text, targetItem, batch.items)
 						: { scope: 'batch', text: prevMsg.text };
@@ -3368,9 +3522,14 @@
 				}
 			}
 
-			const claimsBySender = isMultiBatch
+			const claimsList = isMultiBatch
 				? resolvePoolClaimsForTargetBatchGb(batch, slotsCount, directByBatchPos, poolTokensByPlace, liveState, myId)
-				: directByBatchPos[0];
+				: Array.from(directByBatchPos[0].values());
+			const claimsBySender = new Map();
+			for (const cl of claimsList) {
+				const prev = claimsBySender.get(cl.playerId);
+				if (!prev || cl.place < prev.place) claimsBySender.set(cl.playerId, cl);
+			}
 
 			return {
 				matchedGb: true,
@@ -3379,6 +3538,7 @@
 				batchPos: targetPos + 1,
 				hasExplicitOffer,
 				offeredSet,
+				claimsList,
 				claimsBySender
 			};
 		}
@@ -3417,7 +3577,7 @@
 				claimsBySender.set(sender.senderId, { playerId: sender.senderId, playerName: sender.senderName, isSelf: sender.senderId === myId, place: removed[0] });
 			}
 		}
-		return { matchedGb: true, matchType: 'chain', batchSize: 1, batchPos: 1, hasExplicitOffer: true, offeredSet, claimsBySender };
+		return { matchedGb: true, matchType: 'chain', batchSize: 1, batchPos: 1, hasExplicitOffer: true, offeredSet, claimsList: Array.from(claimsBySender.values()), claimsBySender };
 	}
 
 
@@ -3566,7 +3726,8 @@
 
 		const myClaimedPlaces = [];
 		const pendingOtherList = [];
-		for (const claim of analysis.claimsBySender.values()) {
+		const allClaims = Array.isArray(analysis.claimsList) ? analysis.claimsList : Array.from(analysis.claimsBySender.values());
+		for (const claim of allClaims) {
 			const p = claim.place;
 			if (!slots[p]) continue;
 			if (claim.isSelf) {
@@ -3576,7 +3737,7 @@
 			} else {
 				const heldPlace = heldPlaceByPid.get(claim.playerId);
 				const fulfilledClaim = (heldPlace !== undefined && heldPlace <= p);
-				if (!fulfilledClaim) {
+				if (!fulfilledClaim && !slots[p].otherClaims.some(e => e.playerId === claim.playerId)) {
 					const entry = {
 						playerId: claim.playerId,
 						playerName: claim.playerName || `Hr\u00e1\u010d #${claim.playerId}`,

@@ -146,7 +146,8 @@
 
 		const myClaimedPlaces = [];
 		const pendingOtherList = [];
-		for (const claim of analysis.claimsBySender.values()) {
+		const allClaims = Array.isArray(analysis.claimsList) ? analysis.claimsList : Array.from(analysis.claimsBySender.values());
+		for (const claim of allClaims) {
 			const p = claim.place;
 			if (!slots[p]) continue;
 			if (claim.isSelf) {
@@ -156,7 +157,7 @@
 			} else {
 				const heldPlace = heldPlaceByPid.get(claim.playerId);
 				const fulfilledClaim = (heldPlace !== undefined && heldPlace <= p);
-				if (!fulfilledClaim) {
+				if (!fulfilledClaim && !slots[p].otherClaims.some(e => e.playerId === claim.playerId)) {
 					const entry = {
 						playerId: claim.playerId,
 						playerName: claim.playerName || `Hr\u00e1\u010d #${claim.playerId}`,
